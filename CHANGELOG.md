@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   realtime emission. See `docs/examples/baggage.yaml`. (#212)
 - Nix flake. `nix run github:andrewh/motel` runs motel without installing it,
   `nix build` builds it, and `nix develop` provides a development shell with
-  the Go toolchain.
+  the Go toolchain. (#274)
 
 ## [0.11.0] - 2026-07-08
 
