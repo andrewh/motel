@@ -12,6 +12,12 @@ make test
 make lint
 ```
 
+With Nix, `nix develop` gives a shell with the Go toolchain, `gopls`, and
+`make`; with direnv, run `direnv allow` once and the shell loads on `cd`.
+`nix build` builds `cmd/motel` into `result/bin/motel`. When `go.sum`
+changes, `nix build` fails with the new module hash: copy the `got:` value
+into `vendorHash` in `flake.nix`.
+
 ## Making changes
 
 1. Fork the repository and create a branch from `main`.

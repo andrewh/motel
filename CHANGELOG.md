@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   baggage-copy processors so it is observable to a downstream OTLP consumer.
   Baggage keys are validated as W3C baggage tokens. Works in both batch and
   realtime emission. See `docs/examples/baggage.yaml`. (#212)
+- Nix flake. `nix run github:andrewh/motel` runs motel without installing it,
+  `nix build` builds it, and `nix develop` provides a development shell with
+  the Go toolchain.
 
 ## [0.11.0] - 2026-07-08
 
