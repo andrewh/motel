@@ -21,11 +21,14 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -126,6 +129,30 @@ func ScanRecordingFrom(r io.Reader) (RecordingInfo, error) {
 	}
 	slices.Sort(info.Services)
 	return info, nil
+}
+
+// ErrRemoteRecording is returned when a topology loaded from a URL references
+// a recording by relative path, which has no local directory to resolve
+// against.
+var ErrRemoteRecording = errors.New("relative recording path cannot be resolved for a topology loaded from a URL")
+
+// IsURLSource reports whether a topology source is an HTTP or HTTPS URL.
+func IsURLSource(source string) bool {
+	return strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://")
+}
+
+// ResolveRecordingPath resolves a replay topology's recording path. Absolute
+// paths are returned unchanged; relative paths resolve against the directory
+// of the topology file. A relative path in a topology loaded from a URL
+// returns ErrRemoteRecording.
+func ResolveRecordingPath(topologySource, recording string) (string, error) {
+	if filepath.IsAbs(recording) {
+		return recording, nil
+	}
+	if IsURLSource(topologySource) {
+		return "", fmt.Errorf("recording %q: %w; use an absolute path", recording, ErrRemoteRecording)
+	}
+	return filepath.Join(filepath.Dir(topologySource), recording), nil
 }
 
 // ScanRecording reads a recording from the file at path once to collect the

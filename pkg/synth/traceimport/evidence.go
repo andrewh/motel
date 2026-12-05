@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -219,7 +220,11 @@ func assessFit(observed, modeled []float64) FitEvidence {
 	return fit
 }
 
+// attachEvidence re-encodes the inferred topology with import evidence. YAML
+// decoding discards comments, so the header comment written by MarshalConfig
+// is carried over explicitly.
 func attachEvidence(data []byte, evidence *ImportEvidence) ([]byte, error) {
+	header := leadingComment(data)
 	var cfg inferredConfig
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("reading inferred topology for evidence: %w", err)
@@ -248,7 +253,25 @@ func attachEvidence(data []byte, evidence *ImportEvidence) ([]byte, error) {
 	if err := encoder.Close(); err != nil {
 		return nil, fmt.Errorf("closing evidence encoder: %w", err)
 	}
-	return buf.Bytes(), nil
+	return append(header, buf.Bytes()...), nil
+}
+
+// leadingComment returns the block of comment and blank lines at the start
+// of data, including its trailing newline.
+func leadingComment(data []byte) []byte {
+	end := 0
+	for end < len(data) {
+		next := bytes.IndexByte(data[end:], '\n')
+		if next < 0 {
+			break
+		}
+		line := bytes.TrimSpace(data[end : end+next])
+		if len(line) > 0 && line[0] != '#' {
+			break
+		}
+		end += next + 1
+	}
+	return slices.Clone(data[:end])
 }
 
 func (r Result) Summary() string {

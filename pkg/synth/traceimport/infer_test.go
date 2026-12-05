@@ -5,6 +5,7 @@ package traceimport
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -34,6 +35,10 @@ func TestImport_StdouttraceFixture(t *testing.T) {
 	assert.Equal(t, expectedSpanCount, result.SpanCount)
 
 	yaml := string(result.YAML)
+
+	assert.True(t, strings.HasPrefix(yaml, fmt.Sprintf("# Inferred from %d traces (%d spans) observed over ", expectedTraceCount, expectedSpanCount)),
+		"span-based import output must start with the inferred header comment")
+	assert.Contains(t, yaml, "\nimport:\n", "span-based import output must carry import evidence")
 
 	// Verify expected services are present
 	assert.Contains(t, yaml, "gateway:")
@@ -90,6 +95,9 @@ func TestImport_OTLPFixture(t *testing.T) {
 	assert.Equal(t, expectedSpanCount, result.SpanCount)
 
 	yaml := string(result.YAML)
+	assert.True(t, strings.HasPrefix(yaml, fmt.Sprintf("# Inferred from %d traces (%d spans) observed over ", expectedTraceCount, expectedSpanCount)),
+		"span-based import output must start with the inferred header comment")
+	assert.Contains(t, yaml, "\nimport:\n", "span-based import output must carry import evidence")
 	assert.Contains(t, yaml, "api-gateway:")
 	assert.Contains(t, yaml, "user-service:")
 	assert.Contains(t, yaml, "GET /users:")
