@@ -34,7 +34,7 @@ traffic:
 	t.Run("loads config from HTTP URL", func(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			fmt.Fprint(w, validYAML)
+			_, _ = fmt.Fprint(w, validYAML)
 		}))
 		defer srv.Close()
 
@@ -68,7 +68,7 @@ traffic:
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			padding := strings.Repeat("x", maxSourceBytes+1)
-			fmt.Fprint(w, padding)
+			_, _ = fmt.Fprint(w, padding)
 		}))
 		defer srv.Close()
 
@@ -83,7 +83,7 @@ traffic:
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			hops++
 			if r.URL.Path == "/final" {
-				fmt.Fprint(w, validYAML)
+				_, _ = fmt.Fprint(w, validYAML)
 				return
 			}
 			http.Redirect(w, r, "/final", http.StatusFound)

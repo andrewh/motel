@@ -34,7 +34,7 @@ func noopTracers() TracerSource {
 
 func writeRecordingFile(t *testing.T, path string, traces ...RecordedTrace) {
 	t.Helper()
-	f, err := os.Create(path)
+	f, err := os.Create(path) //nolint:gosec // test writes to a temporary directory
 	if err != nil {
 		t.Fatalf("create recording: %v", err)
 	}

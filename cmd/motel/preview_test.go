@@ -51,7 +51,7 @@ func TestPreviewCommand(t *testing.T) {
 		err := root.Execute()
 		require.NoError(t, err)
 
-		data, err := os.ReadFile(outFile)
+		data, err := os.ReadFile(outFile) //nolint:gosec // test reads output it wrote to a temporary directory
 		require.NoError(t, err)
 		assert.True(t, strings.HasPrefix(string(data), "<svg"))
 	})

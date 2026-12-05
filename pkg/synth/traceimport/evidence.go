@@ -150,7 +150,7 @@ func assessImport(collector *StatsCollector, trees []*TraceTree, cfg *synth.Conf
 		for _, opName := range sortedStringKeys(svc.Ops) {
 			opStats := svc.Ops[opName]
 			op := topo.Services[svcName].Operations[opName]
-			rng := rand.New(rand.NewPCG(assessmentSeed, 0))
+			rng := rand.New(rand.NewPCG(assessmentSeed, 0)) //nolint:gosec // fixed seed keeps assessment reproducible
 			own := make([]float64, modelSamples)
 			for i := range own {
 				own[i] = float64(op.Duration.Sample(rng))

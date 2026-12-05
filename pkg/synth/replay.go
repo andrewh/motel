@@ -131,7 +131,7 @@ func ScanRecordingFrom(r io.Reader) (RecordingInfo, error) {
 // ScanRecording reads a recording from the file at path once to collect the
 // data needed to set up replay. It is a thin wrapper over ScanRecordingFrom.
 func ScanRecording(path string) (RecordingInfo, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // caller-supplied recording path is expected
 	if err != nil {
 		return RecordingInfo{}, fmt.Errorf("opening recording: %w", err)
 	}
@@ -301,7 +301,7 @@ func ReplayRecordingFrom(ctx context.Context, r io.Reader, tracers TracerSource,
 // the given tracers and observers. It is a thin wrapper over
 // ReplayRecordingFrom.
 func ReplayRecording(ctx context.Context, path string, tracers TracerSource, observers []SpanObserver, opts ReplayOptions) (*Stats, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // caller-supplied recording path is expected
 	if err != nil {
 		return nil, fmt.Errorf("opening recording: %w", err)
 	}
