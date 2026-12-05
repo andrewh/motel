@@ -1,3 +1,6 @@
+# Inferred from 100 traces (200 spans) observed over 99.0 seconds
+# Review and adjust durations, error rates, and call probabilities as needed
+
 import:
   requested_min_samples: 1
   resource_omissions:
