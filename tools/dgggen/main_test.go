@@ -2,7 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"math/rand"
+	"math/rand/v2"
 	"strings"
 	"testing"
 )
@@ -10,7 +10,7 @@ import (
 const testCorpusSize = 100
 
 func genCorpus(seed int64) []dggGraph {
-	r := rand.New(rand.NewSource(seed)) //nolint:gosec // deterministic seed for testing
+	r := rand.New(rand.NewPCG(uint64(seed), 0)) //nolint:gosec // deterministic seed for testing
 	graphs := make([]dggGraph, testCorpusSize)
 	for i := range graphs {
 		graphs[i] = generate(r)

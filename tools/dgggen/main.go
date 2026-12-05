@@ -26,7 +26,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"math/rand"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 )
@@ -109,10 +109,10 @@ func sampleBucket(r *rand.Rand, buckets []bucket) int {
 	for _, b := range buckets {
 		total += b.weight
 	}
-	pick := r.Intn(total)
+	pick := r.IntN(total)
 	for _, b := range buckets {
 		if pick < b.weight {
-			return b.min + r.Intn(b.max-b.min+1)
+			return b.min + r.IntN(b.max-b.min+1)
 		}
 		pick -= b.weight
 	}
@@ -143,7 +143,7 @@ func main() {
 		fatal(err)
 	}
 
-	r := rand.New(rand.NewSource(*seedFlag)) //nolint:gosec // seeded synthetic corpus, not security-sensitive
+	r := rand.New(rand.NewPCG(uint64(*seedFlag), 0)) //nolint:gosec // seeded synthetic corpus, not security-sensitive
 	for i := range *nFlag {
 		g := generate(r)
 		data, err := json.MarshalIndent(g, "", "    ")
@@ -222,17 +222,17 @@ func pickParent(r *rand.Rand, nodes []*genNode, depth int) *genNode {
 	if len(eligible) == 0 {
 		return nil
 	}
-	if r.Intn(100) < 30 {
-		best := eligible[r.Intn(len(eligible))]
+	if r.IntN(100) < 30 {
+		best := eligible[r.IntN(len(eligible))]
 		for range 2 {
-			c := eligible[r.Intn(len(eligible))]
+			c := eligible[r.IntN(len(eligible))]
 			if len(c.children) > len(best.children) {
 				best = c
 			}
 		}
 		return best
 	}
-	return eligible[r.Intn(len(eligible))]
+	return eligible[r.IntN(len(eligible))]
 }
 
 // assignLabels gives each node a DGG service type. Leaves are often caches
@@ -241,13 +241,13 @@ func assignLabels(r *rand.Rand, root *genNode, nodes []*genNode) {
 	for _, n := range nodes {
 		switch {
 		case n == root:
-			if r.Intn(100) < 20 {
+			if r.IntN(100) < 20 {
 				n.label = labelRelay
 			} else {
 				n.label = labelNormal
 			}
 		case len(n.children) == 0:
-			switch p := r.Intn(100); {
+			switch p := r.IntN(100); {
 			case p < 35:
 				n.label = labelMemcached
 			case p < 50:
@@ -256,7 +256,7 @@ func assignLabels(r *rand.Rand, root *genNode, nodes []*genNode) {
 				n.label = labelNormal
 			}
 		default:
-			if r.Intn(100) < 5 {
+			if r.IntN(100) < 5 {
 				n.label = labelRelay
 			} else {
 				n.label = labelNormal
@@ -275,17 +275,17 @@ func assignMultiplicities(r *rand.Rand, nodes []*genNode) {
 			continue
 		}
 		if len(n.children) == 0 {
-			switch p := r.Intn(100); {
+			switch p := r.IntN(100); {
 			case p < 50:
 				n.mult = 1
 			case p < 85:
-				n.mult = 2 + r.Intn(4) // 2-5
+				n.mult = 2 + r.IntN(4) // 2-5
 			case p < 97:
-				n.mult = 6 + r.Intn(45) // 6-50
+				n.mult = 6 + r.IntN(45) // 6-50
 			default:
-				n.mult = 100 + r.Intn(301) // 100-400
+				n.mult = 100 + r.IntN(301) // 100-400
 			}
-		} else if r.Intn(100) < 5 {
+		} else if r.IntN(100) < 5 {
 			n.mult = 2
 		}
 	}
@@ -375,8 +375,8 @@ func assignNames(r *rand.Rand, root *genNode) {
 		default:
 			// Reuse an existing normal service as a new function 35% of
 			// the time, except for the root, which keeps its own service.
-			if n != root && len(normals) > 0 && r.Intn(100) < 35 {
-				s := normals[r.Intn(len(normals))]
+			if n != root && len(normals) > 0 && r.IntN(100) < 35 {
+				s := normals[r.IntN(len(normals))]
 				s.funcs++
 				return fmt.Sprintf("%s_func%d", s.base, s.funcs)
 			}
@@ -420,7 +420,7 @@ func protocolFor(r *rand.Rand, label string) string {
 	case labelBlackhole:
 		return "rpc"
 	default:
-		if r.Intn(100) < 40 {
+		if r.IntN(100) < 40 {
 			return "http"
 		}
 		return "rpc"
