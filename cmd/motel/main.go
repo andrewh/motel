@@ -755,10 +755,20 @@ func newRunRng(seed, stream uint64) *rand.Rand {
 	return rand.New(rand.NewPCG(seed, stream)) //nolint:gosec // synthetic data, not security-sensitive
 }
 
+const (
+	signalTraces  = "traces"
+	signalMetrics = "metrics"
+	signalLogs    = "logs"
+)
+
+// orderedSignals lists signals in a fixed order so endpoint checks and their
+// error messages are deterministic.
+var orderedSignals = []string{signalTraces, signalMetrics, signalLogs}
+
 var validSignals = map[string]bool{
-	"traces":  true,
-	"metrics": true,
-	"logs":    true,
+	signalTraces:  true,
+	signalMetrics: true,
+	signalLogs:    true,
 }
 
 var validProtocols = map[string]bool{
@@ -860,19 +870,51 @@ func dialEndpoint(endpoint, protocol string) (string, error) {
 	return resolved.hostPort, nil
 }
 
-func checkEndpoint(opts runOptions, configPath string) error {
-	cfg, err := resolveOTLPConfig(opts, "traces")
-	if err != nil {
-		return err
+// checkEndpoint dials the resolved OTLP endpoint of every enabled signal,
+// dialling each distinct host:port once. When enabled signals resolve to more
+// than one target, the error names the signal whose collector is unreachable.
+func checkEndpoint(opts runOptions, configPath string, enabledSignals map[string]bool) error {
+	type target struct {
+		signal   string
+		endpoint string
+		protocol string
 	}
-	host, err := dialEndpoint(cfg.endpoint, cfg.protocol)
-	if err != nil {
-		return fmt.Errorf("cannot reach OTLP collector at %s\n\n"+
+	var targets []target
+	seen := make(map[string]bool)
+	for _, signal := range orderedSignals {
+		if !enabledSignals[signal] {
+			continue
+		}
+		cfg, err := resolveOTLPConfig(opts, signal)
+		if err != nil {
+			return err
+		}
+		resolved, err := resolveEndpoint(cfg.endpoint, cfg.protocol)
+		if err != nil {
+			return err
+		}
+		if seen[resolved.hostPort] {
+			continue
+		}
+		seen[resolved.hostPort] = true
+		targets = append(targets, target{signal, cfg.endpoint, cfg.protocol})
+	}
+
+	for _, tgt := range targets {
+		host, err := dialEndpoint(tgt.endpoint, tgt.protocol)
+		if err == nil {
+			continue
+		}
+		subject := "OTLP collector"
+		if len(targets) > 1 {
+			subject = fmt.Sprintf("OTLP collector for %s", tgt.signal)
+		}
+		return fmt.Errorf("cannot reach %s at %s\n\n"+
 			"To emit signals as JSON to the terminal, use --stdout:\n"+
 			"  motel run --stdout --duration 10s %s\n\n"+
 			"To send to a specific collector, use --endpoint:\n"+
 			"  motel run --endpoint collector.example.com:4318 %s\n\n"+
-			"Without --duration, motel runs for 1 minute", host, configPath, configPath)
+			"Without --duration, motel runs for 1 minute", subject, host, configPath, configPath)
 	}
 	return nil
 }
@@ -937,7 +979,7 @@ func runGenerate(ctx context.Context, configPath string, opts runOptions) error 
 	}
 
 	if !opts.stdout {
-		if err := checkEndpoint(opts, configPath); err != nil {
+		if err := checkEndpoint(opts, configPath, enabledSignals); err != nil {
 			return err
 		}
 	}
@@ -1073,7 +1115,7 @@ func runReplay(ctx context.Context, configPath string, cfg *synth.Config, opts r
 	}
 
 	if !opts.stdout {
-		if err := checkEndpoint(opts, configPath); err != nil {
+		if err := checkEndpoint(opts, configPath, map[string]bool{signalTraces: true}); err != nil {
 			return err
 		}
 	}
