@@ -34,6 +34,9 @@ archives:
 checksum:
   name_template: "checksums.txt"
 
+sboms:
+  - artifacts: archive
+
 brews:
   - repository:
       owner: andrewh

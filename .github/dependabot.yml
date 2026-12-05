@@ -7,6 +7,13 @@ updates:
       interval: weekly
     commit-message:
       prefix: "deps"
+    groups:
+      # The OpenTelemetry Go API, SDK, and exporters are released together
+      # and must move in lockstep to avoid version skew between modules.
+      opentelemetry:
+        patterns:
+          - "go.opentelemetry.io/otel"
+          - "go.opentelemetry.io/otel/*"
 
   - package-ecosystem: github-actions
     directory: /
