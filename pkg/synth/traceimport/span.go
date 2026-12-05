@@ -180,8 +180,8 @@ type stdouttraceEvent struct {
 	} `json:"Parent"`
 	StartTime            time.Time `json:"StartTime"`
 	EndTime              time.Time `json:"EndTime"`
-	Attributes           []sdkAttr `json:"Attributes"`
-	Resource             []sdkAttr `json:"Resource"`
+	Attributes           sdkAttrs  `json:"Attributes"`
+	Resource             sdkAttrs  `json:"Resource"`
 	Status               sdkStatus `json:"Status"`
 	InstrumentationScope struct {
 		Name string `json:"Name"`

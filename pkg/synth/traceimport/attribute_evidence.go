@@ -75,19 +75,19 @@ func numericScalar(value any, integer bool) any {
 
 func sdkScalar(attr sdkAttr) any {
 	switch attr.Value.Type {
-	case "STRING":
+	case sdkTypeString:
 		v, ok := attr.Value.Value.(string)
 		if ok {
 			return v
 		}
-	case "BOOL":
+	case sdkTypeBool:
 		v, ok := attr.Value.Value.(bool)
 		if ok {
 			return v
 		}
-	case "INT64":
+	case sdkTypeInt64:
 		return numericScalar(attr.Value.Value, true)
-	case "FLOAT64":
+	case sdkTypeFloat64:
 		return numericScalar(attr.Value.Value, false)
 	}
 	return nil
