@@ -233,7 +233,13 @@ func (e *previewLogExporter) Records() ([]previewLog, int) {
 	return result, e.dropped
 }
 
-func capturePreview(topo *synth.Topology, traffic synth.TrafficPattern, scenarios []synth.Scenario, opts previewRunOptions) (*previewCapture, error) {
+// capturePreview runs a bounded simulation for the HTML report. Cancelling ctx
+// stops the simulation early and returns the context's error rather than a
+// partial capture.
+func capturePreview(ctx context.Context, topo *synth.Topology, traffic synth.TrafficPattern, scenarios []synth.Scenario, opts previewRunOptions) (*previewCapture, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("preview capture: %w", err)
+	}
 	spans := &previewSpanExporter{}
 	traceProviders := make(map[string]*sdktrace.TracerProvider, len(topo.Services))
 
@@ -306,11 +312,14 @@ func capturePreview(topo *synth.Topology, traffic synth.TrafficPattern, scenario
 		State:            synth.NewSimulationState(topo),
 		LabelScenarios:   true,
 	}
-	runCtx, cancelRun := context.WithTimeout(context.Background(), opts.duration)
+	runCtx, cancelRun := context.WithTimeout(ctx, opts.duration)
 	stats, err := engine.Run(runCtx)
 	cancelRun()
 	if err != nil {
 		return nil, fmt.Errorf("running preview simulation: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("preview capture: %w", err)
 	}
 	collectionCtx, cancelCollection := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancelCollection()

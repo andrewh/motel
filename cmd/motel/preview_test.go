@@ -569,3 +569,40 @@ func TestPreviewReportsDroppedLogs(t *testing.T) {
 	require.NoError(t, previewHTMLTemplate.Execute(&out, previewReport{Run: report}))
 	assert.Contains(t, out.String(), "3 omitted by the capture limit")
 }
+
+func TestCapturePreviewCancelledContext(t *testing.T) {
+	t.Parallel()
+
+	const budget = 500 * time.Millisecond
+	cfg, err := synth.ParseConfig([]byte(`
+version: 1
+services:
+  api:
+    operations:
+      request:
+        duration: 1ms
+traffic:
+  rate: 100/s
+`))
+	require.NoError(t, err)
+	topo, err := synth.BuildTopology(cfg)
+	require.NoError(t, err)
+	traffic, err := synth.NewTrafficPattern(cfg.Traffic)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	started := time.Now()
+	capture, err := capturePreview(ctx, topo, traffic, nil, previewRunOptions{duration: 10 * time.Second, seed: 1, maxTraces: 10})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Nil(t, capture)
+	assert.Less(t, time.Since(started), budget)
+
+	ctx, cancel = context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	started = time.Now()
+	capture, err = capturePreview(ctx, topo, traffic, nil, previewRunOptions{duration: 10 * time.Second, seed: 1, maxTraces: 200})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Nil(t, capture)
+	assert.Less(t, time.Since(started), budget, "cancelling mid-run must stop the 10s simulation")
+}
