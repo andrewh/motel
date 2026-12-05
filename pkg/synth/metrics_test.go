@@ -4,10 +4,12 @@ package synth
 
 import (
 	"context"
+	"math"
 	"math/rand/v2"
 	"os"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -740,116 +742,163 @@ func TestMetricObserverGaugeBounds(t *testing.T) {
 func TestMetricObserverIntervalCounter(t *testing.T) {
 	t.Parallel()
 
-	reader := sdkmetric.NewManualReader()
-	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			interval = 10 * time.Millisecond
+			ticks    = 10
+		)
+		reader := sdkmetric.NewManualReader()
+		mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+		t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
 
-	dist := FloatDistribution{Mean: 5, StdDev: 0}
-	topo := testTopology("svc", []MetricDefinition{
-		{Name: "gc.count", Type: "counter", Value: &dist, Interval: 10 * time.Millisecond},
-	}, "op", nil)
+		dist := FloatDistribution{Mean: 5, StdDev: 0}
+		topo := testTopology("svc", []MetricDefinition{
+			{Name: "gc.count", Type: "counter", Value: &dist, Interval: interval},
+		}, "op", nil)
 
-	obs, err := NewMetricObserver(testMeters(mp, "svc"), topo, testRng())
-	require.NoError(t, err)
+		obs, err := NewMetricObserver(testMeters(mp, "svc"), topo, testRng())
+		require.NoError(t, err)
 
-	stop := obs.Start()
-	var stopOnce sync.Once
-	t.Cleanup(func() { stopOnce.Do(stop) })
+		stop := obs.Start()
 
-	// No spans observed — emission is driven purely by the timer.
-	require.Eventually(t, func() bool {
-		rm := collectMetrics(t, reader)
-		m := findMetric(rm, "gc.count")
-		if m == nil {
-			return false
+		// No spans observed — emission is driven purely by the timer.
+		time.Sleep(ticks * interval)
+		synctest.Wait()
+		stop()
+
+		readSum := func() float64 {
+			rm := collectMetrics(t, reader)
+			m := findMetric(rm, "gc.count")
+			require.NotNil(t, m)
+			sum, ok := m.Data.(metricdata.Sum[float64])
+			require.True(t, ok)
+			require.Len(t, sum.DataPoints, 1)
+			return sum.DataPoints[0].Value
 		}
-		sum, ok := m.Data.(metricdata.Sum[float64])
-		return ok && len(sum.DataPoints) == 1 && sum.DataPoints[0].Value >= 10
-	}, 2*time.Second, 10*time.Millisecond, "interval counter should accumulate without any spans")
+		before := readSum()
+		assert.InDelta(t, float64(ticks)*dist.Mean, before, 1e-9, "one recording per tick")
 
-	// Span observation must not double-record interval instruments.
-	stopOnce.Do(stop)
-	before := func() float64 {
-		rm := collectMetrics(t, reader)
-		m := findMetric(rm, "gc.count")
-		require.NotNil(t, m)
-		return m.Data.(metricdata.Sum[float64]).DataPoints[0].Value
-	}()
-	obs.Observe(SpanInfo{Service: "svc", Operation: "op", Duration: time.Millisecond})
-	rm := collectMetrics(t, reader)
-	m := findMetric(rm, "gc.count")
-	require.NotNil(t, m)
-	after := m.Data.(metricdata.Sum[float64]).DataPoints[0].Value
-	assert.Less(t, after-before, 5.0, "Observe must not record interval-driven instruments")
+		// Span observation must not double-record interval instruments.
+		obs.Observe(SpanInfo{Service: "svc", Operation: "op", Duration: time.Millisecond})
+		assert.InDelta(t, before, readSum(), 1e-9, "Observe must not record interval-driven instruments")
+	})
 }
 
 func TestMetricObserverIntervalHistogram(t *testing.T) {
 	t.Parallel()
 
-	reader := sdkmetric.NewManualReader()
-	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			interval = 10 * time.Millisecond
+			ticks    = 4
+		)
+		reader := sdkmetric.NewManualReader()
+		mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+		t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
 
-	dist := FloatDistribution{Mean: 2.5, StdDev: 0}
-	topo := testTopology("svc", nil, "op", []MetricDefinition{
-		{Name: "gc.pause", Type: "histogram", Unit: "ms", Value: &dist, Interval: 10 * time.Millisecond},
-	})
+		dist := FloatDistribution{Mean: 2.5, StdDev: 0}
+		topo := testTopology("svc", nil, "op", []MetricDefinition{
+			{Name: "gc.pause", Type: "histogram", Unit: "ms", Value: &dist, Interval: interval},
+		})
 
-	obs, err := NewMetricObserver(testMeters(mp, "svc"), topo, testRng())
-	require.NoError(t, err)
+		obs, err := NewMetricObserver(testMeters(mp, "svc"), topo, testRng())
+		require.NoError(t, err)
 
-	stop := obs.Start()
-	t.Cleanup(stop)
+		stop := obs.Start()
+		time.Sleep(ticks * interval)
+		synctest.Wait()
+		stop()
 
-	require.Eventually(t, func() bool {
 		rm := collectMetrics(t, reader)
 		m := findMetric(rm, "gc.pause")
-		if m == nil {
-			return false
-		}
-		hist, ok := m.Data.(metricdata.Histogram[float64])
-		return ok && len(hist.DataPoints) == 1 && hist.DataPoints[0].Count >= 2
-	}, 2*time.Second, 10*time.Millisecond)
+		require.NotNil(t, m)
+		hist := m.Data.(metricdata.Histogram[float64])
+		require.Len(t, hist.DataPoints, 1)
+		dp := hist.DataPoints[0]
+		assert.Equal(t, uint64(ticks), dp.Count, "one recording per tick")
+		assert.InDelta(t, 2.5, dp.Sum/float64(dp.Count), 0.001, "each tick records the sampled value")
 
-	rm := collectMetrics(t, reader)
-	m := findMetric(rm, "gc.pause")
-	hist := m.Data.(metricdata.Histogram[float64])
-	dp := hist.DataPoints[0]
-	assert.InDelta(t, 2.5, dp.Sum/float64(dp.Count), 0.001, "each tick records the sampled value")
-
-	// Operation-level interval metrics carry the operation.name attribute.
-	expected := attribute.NewSet(attribute.String("operation.name", "op"))
-	assert.True(t, dp.Attributes.Equals(&expected), "got %v", dp.Attributes)
+		// Operation-level interval metrics carry the operation.name attribute.
+		expected := attribute.NewSet(attribute.String("operation.name", "op"))
+		assert.True(t, dp.Attributes.Equals(&expected), "got %v", dp.Attributes)
+	})
 }
 
 func TestMetricObserverIntervalStop(t *testing.T) {
 	t.Parallel()
 
-	reader := sdkmetric.NewManualReader()
-	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+	synctest.Test(t, func(t *testing.T) {
+		const interval = 5 * time.Millisecond
+		reader := sdkmetric.NewManualReader()
+		mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+		t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
 
-	dist := FloatDistribution{Mean: 1, StdDev: 0}
-	topo := testTopology("svc", []MetricDefinition{
-		{Name: "tick.count", Type: "counter", Value: &dist, Interval: 5 * time.Millisecond},
-	}, "op", nil)
+		dist := FloatDistribution{Mean: 1, StdDev: 0}
+		topo := testTopology("svc", []MetricDefinition{
+			{Name: "tick.count", Type: "counter", Value: &dist, Interval: interval},
+		}, "op", nil)
 
-	obs, err := NewMetricObserver(testMeters(mp, "svc"), topo, testRng())
-	require.NoError(t, err)
+		obs, err := NewMetricObserver(testMeters(mp, "svc"), topo, testRng())
+		require.NoError(t, err)
 
-	stop := obs.Start()
-	require.Eventually(t, func() bool {
-		rm := collectMetrics(t, reader)
-		return findMetric(rm, "tick.count") != nil
-	}, 2*time.Second, 5*time.Millisecond)
-	stop()
+		stop := obs.Start()
+		time.Sleep(3 * interval)
+		synctest.Wait()
+		stop()
 
-	rm := collectMetrics(t, reader)
-	before := findMetric(rm, "tick.count").Data.(metricdata.Sum[float64]).DataPoints[0].Value
-	time.Sleep(30 * time.Millisecond)
-	rm = collectMetrics(t, reader)
-	after := findMetric(rm, "tick.count").Data.(metricdata.Sum[float64]).DataPoints[0].Value
-	assert.Equal(t, before, after, "no emission after stop")
+		readSum := func() float64 {
+			rm := collectMetrics(t, reader)
+			return findMetric(rm, "tick.count").Data.(metricdata.Sum[float64]).DataPoints[0].Value
+		}
+		before := readSum()
+		assert.InDelta(t, 3.0, before, 1e-9)
+		time.Sleep(10 * interval)
+		synctest.Wait()
+		assert.InDelta(t, before, readSum(), 1e-9, "no emission after stop")
+	})
+}
+
+func TestMetricObserverGaugeWalkDecay(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			walk     = 10 * time.Second
+			newMean  = 100.0
+			tolerant = 1e-9
+		)
+		reader := sdkmetric.NewManualReader()
+		mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+		t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+
+		// Zero stddev removes the noise term, so after the mean moves the walk
+		// follows the exact Ornstein-Uhlenbeck decay toward the new mean.
+		dist := FloatDistribution{Mean: 0, StdDev: 0}
+		topo := testTopology("svc", []MetricDefinition{
+			{Name: "depth", Type: "gauge", Value: &dist, Walk: walk},
+		}, "op", nil)
+		obs, err := NewMetricObserver(testMeters(mp, "svc"), topo, testRng())
+		require.NoError(t, err)
+
+		readGauge := func() float64 {
+			rm := collectMetrics(t, reader)
+			m := findMetric(rm, "depth")
+			require.NotNil(t, m)
+			return m.Data.(metricdata.Gauge[float64]).DataPoints[0].Value
+		}
+
+		assert.InDelta(t, 0.0, readGauge(), tolerant, "first collection samples the starting mean")
+		obs.SetOverrides(map[string]Override{"svc": {Metrics: map[string]FloatDistribution{"depth": {Mean: newMean}}}})
+
+		expected := 0.0
+		for _, gap := range []time.Duration{0, walk, 10 * time.Second, 5 * time.Minute} {
+			time.Sleep(gap)
+			decay := math.Exp(-gap.Seconds() / walk.Seconds())
+			expected = newMean + (expected-newMean)*decay
+			assert.InDelta(t, expected, readGauge(), tolerant, "after a %s gap", gap)
+		}
+		assert.InDelta(t, newMean, expected, 1e-6, "five minutes is many walk timescales")
+	})
 }
 
 func TestMetricObserverStartNoIntervals(t *testing.T) {

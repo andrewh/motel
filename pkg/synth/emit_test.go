@@ -5,6 +5,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -265,42 +266,44 @@ func TestEmitTraceRejection(t *testing.T) {
 func TestEmitTraceCancellation(t *testing.T) {
 	t.Parallel()
 
-	exporter := tracetest.NewInMemoryExporter()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
-	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	synctest.Test(t, func(t *testing.T) {
+		exporter := tracetest.NewInMemoryExporter()
+		tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+		t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 
-	tracers := func(name string) trace.Tracer { return tp.Tracer(name) }
+		tracers := func(name string) trace.Tracer { return tp.Tracer(name) }
 
-	now := time.Now()
-	plans := []SpanPlan{
-		{
-			Index:       0,
-			ParentIndex: -1,
-			Service:     "svc",
-			Operation:   "op",
-			Kind:        trace.SpanKindServer,
-			StartTime:   now,
-			EndTime:     now.Add(10 * time.Second),
-		},
-	}
+		now := time.Now()
+		plans := []SpanPlan{
+			{
+				Index:       0,
+				ParentIndex: -1,
+				Service:     "svc",
+				Operation:   "op",
+				Kind:        trace.SpanKindServer,
+				StartTime:   now,
+				EndTime:     now.Add(10 * time.Second),
+			},
+		}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	// Cancel after a short delay so the Start event fires but End is far in the future.
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		cancel()
-	}()
+		ctx, cancel := context.WithCancel(context.Background())
+		// Cancel after a short delay so the Start event fires but End is far in the future.
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			cancel()
+		}()
 
-	var rstats realtimeStats
-	emitTrace(ctx, plans, now, time.Now(), tracers, nil, &rstats, nil)
+		var rstats realtimeStats
+		emitTrace(ctx, plans, now, time.Now(), tracers, nil, &rstats, nil)
 
-	require.NoError(t, tp.ForceFlush(context.Background()))
+		require.NoError(t, tp.ForceFlush(context.Background()))
 
-	spans := exporter.GetSpans()
-	require.Len(t, spans, 1, "span should be ended on cancellation")
-	assert.Equal(t, codes.Error, spans[0].Status.Code)
-	assert.Equal(t, "cancelled", spans[0].Status.Description)
-	assert.Equal(t, int64(1), rstats.Spans.Load())
+		spans := exporter.GetSpans()
+		require.Len(t, spans, 1, "span should be ended on cancellation")
+		assert.Equal(t, codes.Error, spans[0].Status.Code)
+		assert.Equal(t, "cancelled", spans[0].Status.Description)
+		assert.Equal(t, int64(1), rstats.Spans.Load())
+	})
 }
 
 func TestEmitTraceEmpty(t *testing.T) {
