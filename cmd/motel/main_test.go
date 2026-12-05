@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/andrewh/motel/pkg/semconv"
@@ -1220,28 +1221,30 @@ func TestShutdownAllBasic(t *testing.T) {
 func TestShutdownAllConcurrent(t *testing.T) {
 	t.Parallel()
 
-	const n = 10
-	items := make([]*mockShutdownable, n)
-	for i := range items {
-		items[i] = &mockShutdownable{
-			shutdownFunc: func(ctx context.Context) error {
-				time.Sleep(100 * time.Millisecond)
-				return nil
-			},
+	synctest.Test(t, func(t *testing.T) {
+		const n = 10
+		items := make([]*mockShutdownable, n)
+		for i := range items {
+			items[i] = &mockShutdownable{
+				shutdownFunc: func(ctx context.Context) error {
+					time.Sleep(100 * time.Millisecond)
+					return nil
+				},
+			}
 		}
-	}
 
-	start := time.Now()
-	shutdownAll(context.Background(), items, "test", io.Discard)
-	elapsed := time.Since(start)
+		start := time.Now()
+		shutdownAll(context.Background(), items, "test", io.Discard)
+		elapsed := time.Since(start)
 
-	// Sequential would take n*100ms = 1s. Concurrent should be ~100ms.
-	assert.Less(t, elapsed, 500*time.Millisecond,
-		"expected concurrent shutdown in ~100ms, got %v", elapsed)
+		// Sequential would take n*100ms = 1s; concurrent takes exactly 100ms of
+		// virtual time.
+		assert.Equal(t, 100*time.Millisecond, elapsed, "expected concurrent shutdown")
 
-	for i, item := range items {
-		assert.True(t, item.called.Load(), "item %d was not shut down", i)
-	}
+		for i, item := range items {
+			assert.True(t, item.called.Load(), "item %d was not shut down", i)
+		}
+	})
 }
 
 func TestShutdownAllErrorDoesNotBlock(t *testing.T) {
@@ -1268,30 +1271,31 @@ func TestShutdownAllErrorDoesNotBlock(t *testing.T) {
 func TestShutdownAllRespectsContext(t *testing.T) {
 	t.Parallel()
 
-	items := []*mockShutdownable{
-		{},
-		{shutdownFunc: func(ctx context.Context) error {
-			<-ctx.Done()
-			return ctx.Err()
-		}},
-		{},
-	}
+	synctest.Test(t, func(t *testing.T) {
+		items := []*mockShutdownable{
+			{},
+			{shutdownFunc: func(ctx context.Context) error {
+				<-ctx.Done()
+				return ctx.Err()
+			}},
+			{},
+		}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
 
-	var buf bytes.Buffer
-	start := time.Now()
-	shutdownAll(ctx, items, "test", &buf)
-	elapsed := time.Since(start)
+		var buf bytes.Buffer
+		start := time.Now()
+		shutdownAll(ctx, items, "test", &buf)
+		elapsed := time.Since(start)
 
-	assert.Less(t, elapsed, time.Second,
-		"expected shutdownAll to return after context deadline, got %v", elapsed)
+		assert.Equal(t, 200*time.Millisecond, elapsed, "expected shutdownAll to return at the context deadline")
 
-	for i, item := range items {
-		assert.True(t, item.called.Load(), "item %d was not shut down", i)
-	}
-	assert.Contains(t, buf.String(), "context deadline exceeded")
+		for i, item := range items {
+			assert.True(t, item.called.Load(), "item %d was not shut down", i)
+		}
+		assert.Contains(t, buf.String(), "context deadline exceeded")
+	})
 }
 
 func TestRunCommandTimeOffset(t *testing.T) {
@@ -1482,34 +1486,36 @@ func TestShutdownAllEmpty(t *testing.T) {
 func TestMetricShutdownExporterOrder(t *testing.T) {
 	t.Parallel()
 
-	var exporterShutdownAt atomic.Int64
-	exporter := &mockShutdownable{
-		shutdownFunc: func(ctx context.Context) error {
-			exporterShutdownAt.Store(time.Now().UnixNano())
-			return nil
-		},
-	}
-
-	providers := make([]*mockShutdownable, 5)
-	for i := range providers {
-		providers[i] = &mockShutdownable{
+	synctest.Test(t, func(t *testing.T) {
+		var exporterShutdownAt atomic.Int64
+		exporter := &mockShutdownable{
 			shutdownFunc: func(ctx context.Context) error {
-				time.Sleep(50 * time.Millisecond)
+				exporterShutdownAt.Store(time.Now().UnixNano())
 				return nil
 			},
 		}
-	}
 
-	// Replicate the metrics shutdown pattern: drain providers, then shut down exporter.
-	ctx := context.Background()
-	shutdownAll(ctx, providers, "meter provider", io.Discard)
-	_ = exporter.Shutdown(ctx)
+		providers := make([]*mockShutdownable, 5)
+		for i := range providers {
+			providers[i] = &mockShutdownable{
+				shutdownFunc: func(ctx context.Context) error {
+					time.Sleep(50 * time.Millisecond)
+					return nil
+				},
+			}
+		}
 
-	exporterTime := exporterShutdownAt.Load()
-	for i, p := range providers {
-		assert.Less(t, p.shutdownAt.Load(), exporterTime,
-			"provider %d shut down after exporter", i)
-	}
+		// Replicate the metrics shutdown pattern: drain providers, then shut down exporter.
+		ctx := context.Background()
+		shutdownAll(ctx, providers, "meter provider", io.Discard)
+		_ = exporter.Shutdown(ctx)
+
+		exporterTime := exporterShutdownAt.Load()
+		for i, p := range providers {
+			assert.Less(t, p.shutdownAt.Load(), exporterTime,
+				"provider %d shut down after exporter", i)
+		}
+	})
 }
 
 func TestValidateCommandSemconvMetricWarnings(t *testing.T) {
