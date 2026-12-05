@@ -120,21 +120,22 @@ func parseAutoSpans(r io.Reader, maxSize int) ([]Span, error) {
 func readFirstLine(br *bufio.Reader, limit int) (consumed, line []byte, err error) {
 	for {
 		chunk, readErr := br.ReadSlice('\n')
+		atEOF := errors.Is(readErr, io.EOF)
+		if readErr != nil && !atEOF && !errors.Is(readErr, bufio.ErrBufferFull) {
+			return nil, nil, readErr
+		}
 		consumed = append(consumed, chunk...)
 		if len(consumed) > limit {
 			return consumed, nil, nil
 		}
-		if errors.Is(readErr, bufio.ErrBufferFull) {
+		if readErr != nil && !atEOF {
 			continue
-		}
-		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return nil, nil, readErr
 		}
 		current := bytes.TrimSuffix(consumed, []byte{'\n'})
 		if trimmed := bytes.TrimSpace(current[bytes.LastIndexByte(current, '\n')+1:]); len(trimmed) > 0 {
 			return consumed, trimmed, nil
 		}
-		if readErr != nil {
+		if atEOF {
 			return consumed, nil, nil
 		}
 	}
