@@ -34,7 +34,7 @@
             ];
           };
 
-          vendorHash = "sha256-RKOAYsLtTDQIYr+C7/0+nMdzy8hiZ30XV1fPnMdImho=";
+          vendorHash = "sha256-W5Ua6EktA0v4B+SI0Ov+Y+2VNjuz17uTeXSvlHiIbHo=";
 
           subPackages = [ "cmd/motel" ];
 
