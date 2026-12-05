@@ -51,7 +51,7 @@ func checkCmd() *cobra.Command {
 
 			var assertions synth.CheckAssertions
 			if checksPath != "" {
-				loaded, err := synth.LoadCheckAssertions(checksPath)
+				loaded, err := synth.LoadCheckAssertionsContext(cmd.Context(), checksPath)
 				if err != nil {
 					return err
 				}
@@ -72,7 +72,7 @@ func checkCmd() *cobra.Command {
 				}
 			}
 
-			cfg, err := synth.LoadConfig(args[0])
+			cfg, err := synth.LoadConfigContext(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}

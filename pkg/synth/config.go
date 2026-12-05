@@ -3,6 +3,7 @@
 package synth
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -359,8 +360,9 @@ func (r *RemoveCallConfig) UnmarshalYAML(unmarshal func(any) error) error {
 }
 
 // readSource fetches topology YAML from a URL or reads it from a local file.
-// URL fetches have a 10-second timeout and a 10 MB response body limit.
-func readSource(source string) ([]byte, error) {
+// URL fetches have a 10-second timeout and a 10 MB response body limit, and
+// are abandoned when ctx is cancelled.
+func readSource(ctx context.Context, source string) ([]byte, error) {
 	if strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") {
 		client := &http.Client{
 			Timeout: 10 * time.Second,
@@ -371,8 +373,15 @@ func readSource(source string) ([]byte, error) {
 				return nil
 			},
 		}
-		resp, err := client.Get(source) //nolint:gosec // user-supplied URL is expected
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 		if err != nil {
+			return nil, fmt.Errorf("fetching %s: %w", source, err)
+		}
+		resp, err := client.Do(req) //nolint:gosec // user-supplied URL is expected
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, fmt.Errorf("fetching %s: %w", source, ctxErr)
+			}
 			return nil, fmt.Errorf("fetching %s: %w", source, unwrapHTTPError(err))
 		}
 		defer resp.Body.Close()
@@ -496,9 +505,19 @@ func validateReplayConfig(cfg *Config) error {
 	return nil
 }
 
-// LoadConfig reads and parses a YAML topology from a file path or URL.
+// LoadConfig reads and parses a YAML topology from a file path or URL. It is
+// LoadConfigContext with context.Background().
 func LoadConfig(source string) (*Config, error) {
-	data, err := readSource(source)
+	return LoadConfigContext(context.Background(), source)
+}
+
+// LoadConfigContext reads and parses a YAML topology from a file path or URL.
+// A source beginning with http:// or https:// is fetched over the network,
+// and cancelling ctx abandons the fetch. Programs that handle untrusted
+// sources and must not make outbound requests should read the bytes
+// themselves and call ParseConfig.
+func LoadConfigContext(ctx context.Context, source string) (*Config, error) {
+	data, err := readSource(ctx, source)
 	if err != nil {
 		return nil, fmt.Errorf("reading config: %w", err)
 	}
