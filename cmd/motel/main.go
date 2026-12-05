@@ -473,7 +473,7 @@ func validateCmd() *cobra.Command {
 			return cobra.ExactArgs(1)(cmd, args)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := synth.LoadConfig(args[0])
+			cfg, err := synth.LoadConfigContext(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}
@@ -900,7 +900,7 @@ func runGenerate(ctx context.Context, configPath string, opts runOptions) error 
 		}()
 	}
 
-	cfg, err := synth.LoadConfig(configPath)
+	cfg, err := synth.LoadConfigContext(ctx, configPath)
 	if err != nil {
 		return err
 	}

@@ -62,7 +62,7 @@ func runPreview(cmd *cobra.Command, configPath string, duration time.Duration, o
 			return err
 		}
 	}
-	cfg, err := synth.LoadConfig(configPath)
+	cfg, err := synth.LoadConfigContext(cmd.Context(), configPath)
 	if err != nil {
 		return err
 	}
