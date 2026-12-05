@@ -3,9 +3,13 @@
 package traceimport
 
 import (
+	"bufio"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -686,4 +690,85 @@ func TestIsZeroID(t *testing.T) {
 	assert.True(t, isZeroID("00"))
 	assert.False(t, isZeroID("0a00000000000000"))
 	assert.False(t, isZeroID(""))
+}
+
+func stdouttraceLine(spanID string) string {
+	return `{"Name":"op","SpanContext":{"TraceID":"aaa","SpanID":"` + spanID + `"},"Parent":{"TraceID":"aaa","SpanID":"0000000000000000"},` +
+		`"StartTime":"2024-01-01T00:00:00Z","EndTime":"2024-01-01T00:00:01Z","Attributes":[],"Status":{"Code":"Unset"},"InstrumentationScope":{"Name":"svc"}}`
+}
+
+func TestParseAutoSpans_StreamsStdouttracePastInputLimit(t *testing.T) {
+	const spanCount = 50
+	var b strings.Builder
+	b.WriteString("\n\n")
+	for i := range spanCount {
+		b.WriteString(stdouttraceLine(fmt.Sprintf("s%03d", i)))
+		b.WriteString("\n")
+	}
+	input := b.String()
+	maxSize := len(stdouttraceLine("s000")) * 2
+	require.Greater(t, len(input), maxSize)
+
+	spans, err := parseAutoSpans(strings.NewReader(input), maxSize)
+	require.NoError(t, err)
+	require.Len(t, spans, spanCount)
+	assert.Equal(t, "s000", spans[0].SpanID)
+	assert.Equal(t, fmt.Sprintf("s%03d", spanCount-1), spans[spanCount-1].SpanID)
+}
+
+func TestParseAutoSpans_WholeDocumentFallbacks(t *testing.T) {
+	t.Run("multi-line OTLP", func(t *testing.T) {
+		spans, err := parseAutoSpans(strings.NewReader(otlpSingleSpanInput("AQIDBAUGBwgJCgsMDQ4PEA==", "AQIDBAUGBwg=", "", "1700000000000000000", "1700000000030000000", "")), maxInputSize)
+		require.NoError(t, err)
+		require.Len(t, spans, 1)
+	})
+
+	t.Run("pretty-printed OTLP over the limit", func(t *testing.T) {
+		input := "{\n  \"resourceSpans\": []\n}" + strings.Repeat(" ", 64)
+		_, err := parseAutoSpans(strings.NewReader(input), 16)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "input exceeds maximum size")
+	})
+
+	t.Run("blank input", func(t *testing.T) {
+		_, err := parseAutoSpans(strings.NewReader("\n \n"), maxInputSize)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "no spans found")
+	})
+}
+
+func TestReadFirstLine(t *testing.T) {
+	tests := []struct {
+		name         string
+		input        string
+		limit        int
+		wantConsumed string
+		wantLine     string
+		wantNil      bool
+	}{
+		{"first line", "a\nb\n", 100, "a\n", "a", false},
+		{"skips blank lines", "\n  \n x \ny", 100, "\n  \n x \n", "x", false},
+		{"no trailing newline", "abc", 100, "abc", "abc", false},
+		{"blank input", " \n\n", 100, " \n\n", "", true},
+		{"over limit", "abcdef\n", 3, "abcdef\n", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			consumed, line, err := readFirstLine(bufio.NewReaderSize(strings.NewReader(tt.input), 16), tt.limit)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantConsumed, string(consumed))
+			if tt.wantNil {
+				assert.Nil(t, line)
+				return
+			}
+			assert.Equal(t, tt.wantLine, string(line))
+		})
+	}
+}
+
+func TestReadFirstLineReturnsReadErrors(t *testing.T) {
+	readErr := errors.New("disk on fire")
+	r := io.MultiReader(strings.NewReader("abcdef"), iotest.ErrReader(readErr))
+	_, _, err := readFirstLine(bufio.NewReaderSize(r, 16), 3)
+	require.ErrorIs(t, err, readErr)
 }

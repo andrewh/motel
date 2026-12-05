@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -139,27 +140,29 @@ func TestEngineErrorInjection(t *testing.T) {
 func TestEngineRunDuration(t *testing.T) {
 	t.Parallel()
 
-	cfg := &Config{
-		Services: []ServiceConfig{{
-			Name: "svc",
-			Operations: []OperationConfig{{
-				Name:     "op",
-				Duration: "1ms",
+	synctest.Test(t, func(t *testing.T) {
+		cfg := &Config{
+			Services: []ServiceConfig{{
+				Name: "svc",
+				Operations: []OperationConfig{{
+					Name:     "op",
+					Duration: "1ms",
+				}},
 			}},
-		}},
-		Traffic: TrafficConfig{Rate: "100/s"},
-	}
+			Traffic: TrafficConfig{Rate: "100/s"},
+		}
 
-	engine, exporter, tp := newTestEngine(t, cfg)
-	engine.Duration = 200 * time.Millisecond
+		engine, exporter, tp := newTestEngine(t, cfg)
+		engine.Duration = 200 * time.Millisecond
 
-	_, err := engine.Run(t.Context())
-	require.NoError(t, err)
+		_, err := engine.Run(t.Context())
+		require.NoError(t, err)
 
-	// Should have generated some spans in 200ms at 100/s
-	require.NoError(t, tp.ForceFlush(context.Background()))
-	spans := exporter.GetSpans()
-	assert.Greater(t, len(spans), 0, "should have generated at least some spans")
+		// Should have generated some spans in 200ms at 100/s
+		require.NoError(t, tp.ForceFlush(context.Background()))
+		spans := exporter.GetSpans()
+		assert.Greater(t, len(spans), 0, "should have generated at least some spans")
+	})
 }
 
 func TestEngineGracefulShutdown(t *testing.T) {
@@ -607,47 +610,49 @@ func TestEngineParallelCallStyle(t *testing.T) {
 func TestEngineRunStats(t *testing.T) {
 	t.Parallel()
 
-	cfg := &Config{
-		Services: []ServiceConfig{
-			{
-				Name: "gateway",
-				Operations: []OperationConfig{{
-					Name:      "op",
-					Duration:  "1ms",
-					ErrorRate: "100%",
-					Calls:     []CallConfig{{Target: "backend.work"}},
-				}},
+	synctest.Test(t, func(t *testing.T) {
+		cfg := &Config{
+			Services: []ServiceConfig{
+				{
+					Name: "gateway",
+					Operations: []OperationConfig{{
+						Name:      "op",
+						Duration:  "1ms",
+						ErrorRate: "100%",
+						Calls:     []CallConfig{{Target: "backend.work"}},
+					}},
+				},
+				{
+					Name: "backend",
+					Operations: []OperationConfig{{
+						Name:     "work",
+						Duration: "1ms",
+					}},
+				},
 			},
-			{
-				Name: "backend",
-				Operations: []OperationConfig{{
-					Name:     "work",
-					Duration: "1ms",
-				}},
-			},
-		},
-		Traffic: TrafficConfig{Rate: "100/s"},
-	}
+			Traffic: TrafficConfig{Rate: "100/s"},
+		}
 
-	engine, _, _ := newTestEngine(t, cfg)
-	engine.Duration = 200 * time.Millisecond
+		engine, _, _ := newTestEngine(t, cfg)
+		engine.Duration = 200 * time.Millisecond
 
-	stats, err := engine.Run(t.Context())
-	require.NoError(t, err)
-	require.NotNil(t, stats)
+		stats, err := engine.Run(t.Context())
+		require.NoError(t, err)
+		require.NotNil(t, stats)
 
-	assert.Greater(t, stats.Traces, int64(0))
-	assert.Greater(t, stats.Spans, int64(0))
-	// Spans should be > traces because each trace has 2 spans (gateway + backend)
-	assert.Greater(t, stats.Spans, stats.Traces)
-	// All root spans are errors (100% error rate)
-	assert.Greater(t, stats.Errors, int64(0))
-	assert.Greater(t, stats.ElapsedMs, int64(0))
-	assert.Greater(t, stats.TracesPerSec, float64(0))
-	assert.Greater(t, stats.SpansPerSec, float64(0))
-	// Error rate = errors/spans; only gateway op (100% error rate) errors, backend does not
-	// Each trace has 2 spans, so error rate ~ 0.5
-	assert.InDelta(t, 0.5, stats.ErrorRate, 0.05)
+		assert.Greater(t, stats.Traces, int64(0))
+		assert.Greater(t, stats.Spans, int64(0))
+		// Spans should be > traces because each trace has 2 spans (gateway + backend)
+		assert.Greater(t, stats.Spans, stats.Traces)
+		// All root spans are errors (100% error rate)
+		assert.Greater(t, stats.Errors, int64(0))
+		assert.Greater(t, stats.ElapsedMs, int64(0))
+		assert.Greater(t, stats.TracesPerSec, float64(0))
+		assert.Greater(t, stats.SpansPerSec, float64(0))
+		// Error rate = errors/spans; only gateway op (100% error rate) errors, backend does not
+		// Each trace has 2 spans, so error rate ~ 0.5
+		assert.InDelta(t, 0.5, stats.ErrorRate, 0.05)
+	})
 }
 
 func TestEngineSpanAttributes(t *testing.T) {
@@ -2874,78 +2879,82 @@ func TestSpanEvents(t *testing.T) {
 func TestEngineRunRealtime(t *testing.T) {
 	t.Parallel()
 
-	cfg := &Config{
-		Services: []ServiceConfig{
-			{
-				Name: "gateway",
-				Operations: []OperationConfig{{
-					Name:     "GET /users",
-					Duration: "50ms +/- 10ms",
-					Calls:    []CallConfig{{Target: "backend.list"}},
-				}},
+	synctest.Test(t, func(t *testing.T) {
+		cfg := &Config{
+			Services: []ServiceConfig{
+				{
+					Name: "gateway",
+					Operations: []OperationConfig{{
+						Name:     "GET /users",
+						Duration: "50ms +/- 10ms",
+						Calls:    []CallConfig{{Target: "backend.list"}},
+					}},
+				},
+				{
+					Name: "backend",
+					Operations: []OperationConfig{{
+						Name:     "list",
+						Duration: "20ms +/- 5ms",
+					}},
+				},
 			},
-			{
-				Name: "backend",
-				Operations: []OperationConfig{{
-					Name:     "list",
-					Duration: "20ms +/- 5ms",
-				}},
-			},
-		},
-		Traffic: TrafficConfig{Rate: "20/s"},
-	}
+			Traffic: TrafficConfig{Rate: "20/s"},
+		}
 
-	engine, exporter, tp := newTestEngine(t, cfg)
-	engine.Realtime = true
-	engine.Duration = 200 * time.Millisecond
+		engine, exporter, tp := newTestEngine(t, cfg)
+		engine.Realtime = true
+		engine.Duration = 200 * time.Millisecond
 
-	stats, err := engine.Run(context.Background())
-	require.NoError(t, err)
-	require.NoError(t, tp.ForceFlush(context.Background()))
+		stats, err := engine.Run(context.Background())
+		require.NoError(t, err)
+		require.NoError(t, tp.ForceFlush(context.Background()))
 
-	assert.Greater(t, stats.Traces, int64(0), "should generate at least one trace")
-	assert.Greater(t, stats.Spans, int64(0), "should generate spans")
+		assert.Greater(t, stats.Traces, int64(0), "should generate at least one trace")
+		assert.Greater(t, stats.Spans, int64(0), "should generate spans")
 
-	spans := exporter.GetSpans()
-	assert.Greater(t, len(spans), 0, "exporter should have spans")
+		spans := exporter.GetSpans()
+		assert.Greater(t, len(spans), 0, "exporter should have spans")
 
-	// Verify parent-child relationships exist
-	traceIDs := make(map[trace.TraceID]int)
-	for _, s := range spans {
-		traceIDs[s.SpanContext.TraceID()]++
-	}
-	for tid, count := range traceIDs {
-		assert.GreaterOrEqual(t, count, 2, "trace %s should have at least 2 spans", tid)
-	}
+		// Verify parent-child relationships exist
+		traceIDs := make(map[trace.TraceID]int)
+		for _, s := range spans {
+			traceIDs[s.SpanContext.TraceID()]++
+		}
+		for tid, count := range traceIDs {
+			assert.GreaterOrEqual(t, count, 2, "trace %s should have at least 2 spans", tid)
+		}
+	})
 }
 
 func TestEngineRunRealtimeCancellation(t *testing.T) {
 	t.Parallel()
 
-	cfg := &Config{
-		Services: []ServiceConfig{{
-			Name: "svc",
-			Operations: []OperationConfig{{
-				Name:     "op",
-				Duration: "100ms",
+	synctest.Test(t, func(t *testing.T) {
+		cfg := &Config{
+			Services: []ServiceConfig{{
+				Name: "svc",
+				Operations: []OperationConfig{{
+					Name:     "op",
+					Duration: "100ms",
+				}},
 			}},
-		}},
-		Traffic: TrafficConfig{Rate: "10/s"},
-	}
+			Traffic: TrafficConfig{Rate: "10/s"},
+		}
 
-	engine, _, tp := newTestEngine(t, cfg)
-	engine.Realtime = true
-	engine.Duration = 10 * time.Second
+		engine, _, tp := newTestEngine(t, cfg)
+		engine.Realtime = true
+		engine.Duration = 10 * time.Second
 
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
 
-	stats, err := engine.Run(ctx)
-	require.NoError(t, err)
-	require.NoError(t, tp.ForceFlush(context.Background()))
+		stats, err := engine.Run(ctx)
+		require.NoError(t, err)
+		require.NoError(t, tp.ForceFlush(context.Background()))
 
-	assert.Greater(t, stats.Traces, int64(0), "should generate at least one trace before cancellation")
-	assert.Less(t, stats.ElapsedMs, int64(5000), "should not run for the full duration")
+		assert.Greater(t, stats.Traces, int64(0), "should generate at least one trace before cancellation")
+		assert.Less(t, stats.ElapsedMs, int64(5000), "should not run for the full duration")
+	})
 }
 
 func TestEngineSpanLinks(t *testing.T) {
@@ -3171,7 +3180,7 @@ func TestSeededRunsFullyDeterministic(t *testing.T) {
 
 	runOnce := func() []spanSnapshot {
 		engine, _, tp := newTestEngine(t, cfg)
-		engine.Rng = rand.New(rand.NewPCG(99, 1))
+		engine.Rng = rand.New(rand.NewPCG(99, 1)) //nolint:gosec // deterministic seed for testing
 		obs := &recordingObserver{}
 		engine.Observers = []SpanObserver{obs}
 

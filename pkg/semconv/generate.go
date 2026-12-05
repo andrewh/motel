@@ -15,18 +15,18 @@ import (
 func GeneratorFor(attr *Attribute) (synth.AttributeGenerator, error) {
 	typ := attr.Type.Value
 
-	switch {
-	case typ == "enum":
+	switch typ {
+	case "enum":
 		return generatorForEnum(attr)
-	case typ == "boolean":
+	case "boolean":
 		return equalWeightChoice([]any{false, true}), nil
-	case typ == "string":
+	case "string":
 		return generatorForScalar(attr, "unknown"), nil
-	case typ == "int":
+	case "int":
 		return generatorForScalar(attr, int64(0)), nil
-	case typ == "double":
+	case "double":
 		return generatorForScalar(attr, float64(0.0)), nil
-	case typ == "":
+	case "":
 		return nil, fmt.Errorf("no type information")
 	default:
 		return nil, fmt.Errorf("unsupported type: %s", typ)

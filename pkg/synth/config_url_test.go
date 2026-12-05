@@ -1,6 +1,7 @@
 package synth
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -32,7 +34,7 @@ traffic:
 	t.Run("loads config from HTTP URL", func(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			fmt.Fprint(w, validYAML)
+			_, _ = fmt.Fprint(w, validYAML)
 		}))
 		defer srv.Close()
 
@@ -66,7 +68,7 @@ traffic:
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			padding := strings.Repeat("x", maxSourceBytes+1)
-			fmt.Fprint(w, padding)
+			_, _ = fmt.Fprint(w, padding)
 		}))
 		defer srv.Close()
 
@@ -81,7 +83,7 @@ traffic:
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			hops++
 			if r.URL.Path == "/final" {
-				fmt.Fprint(w, validYAML)
+				_, _ = fmt.Fprint(w, validYAML)
 				return
 			}
 			http.Redirect(w, r, "/final", http.StatusFound)
@@ -156,3 +158,54 @@ type timeoutError struct {
 func (e *timeoutError) Error() string   { return e.msg }
 func (e *timeoutError) Timeout() bool   { return true }
 func (e *timeoutError) Temporary() bool { return false }
+
+func TestLoadContextCancelsSlowFetch(t *testing.T) {
+	t.Parallel()
+
+	const (
+		cancelAfter = 50 * time.Millisecond
+		maxWait     = 2 * time.Second
+	)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(func() {
+		close(release)
+		srv.Close()
+	})
+
+	loaders := map[string]func(context.Context, string) error{
+		"LoadConfigContext": func(ctx context.Context, src string) error {
+			_, err := LoadConfigContext(ctx, src)
+			return err
+		},
+		"LoadCheckAssertionsContext": func(ctx context.Context, src string) error {
+			_, err := LoadCheckAssertionsContext(ctx, src)
+			return err
+		},
+	}
+	for name, load := range loaders {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), cancelAfter)
+			defer cancel()
+			started := time.Now()
+			err := load(ctx, srv.URL+"/slow.yaml")
+			require.Error(t, err)
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.Less(t, time.Since(started), maxWait)
+		})
+	}
+
+	t.Run("already cancelled", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := LoadConfigContext(ctx, srv.URL+"/slow.yaml")
+		assert.ErrorIs(t, err, context.Canceled)
+	})
+}

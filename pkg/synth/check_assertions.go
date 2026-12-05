@@ -2,6 +2,7 @@ package synth
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 
 	"gopkg.in/yaml.v3"
@@ -34,9 +35,17 @@ type CheckThresholds struct {
 	P99Spans  *int `yaml:"p99_spans,omitempty"`
 }
 
-// LoadCheckAssertions reads and validates a YAML checks file from a file path or URL.
+// LoadCheckAssertions reads and validates a YAML checks file from a file path
+// or URL. It is LoadCheckAssertionsContext with context.Background().
 func LoadCheckAssertions(source string) (*CheckAssertions, error) {
-	data, err := readSource(source)
+	return LoadCheckAssertionsContext(context.Background(), source)
+}
+
+// LoadCheckAssertionsContext reads and validates a YAML checks file from a
+// file path or URL. As with LoadConfigContext, an http:// or https:// source
+// is fetched over the network and cancelling ctx abandons the fetch.
+func LoadCheckAssertionsContext(ctx context.Context, source string) (*CheckAssertions, error) {
+	data, err := readSource(ctx, source)
 	if err != nil {
 		return nil, fmt.Errorf("reading checks: %w", err)
 	}

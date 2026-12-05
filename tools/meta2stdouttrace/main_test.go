@@ -17,7 +17,7 @@ func writeGzipCSV(t *testing.T, lines []string) string {
 
 	dir := t.TempDir()
 	input := filepath.Join(dir, "parent-data.csv.gz")
-	f, err := os.Create(input)
+	f, err := os.Create(input) //nolint:gosec // test writes to a temporary directory
 	if err != nil {
 		t.Fatal(err)
 	}
