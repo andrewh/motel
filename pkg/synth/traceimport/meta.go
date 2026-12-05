@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -266,7 +266,7 @@ func parseMetaChildrenSet(value string) ([]string, error) {
 		}
 		children = append(children, child)
 	}
-	sort.Strings(children)
+	slices.Sort(children)
 	return children, nil
 }
 

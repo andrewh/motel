@@ -24,12 +24,18 @@ const (
 
 var errTrailingJSON = errors.New("unexpected trailing JSON value")
 
+// AttributeEvidence records which span attributes of an operation were
+// retained as constant topology attributes and, per key, why others were
+// omitted.
 type AttributeEvidence struct {
 	ObservationCount int                            `yaml:"observation_count"`
 	ImportStatus     string                         `yaml:"import_status"`
 	Keys             map[string]AttributeAssessment `yaml:"keys"`
 }
 
+// AttributeAssessment is the verdict for one attribute key: how many spans
+// carried it, how many values had an unsupported type, the scalar type
+// when retained, and the reasons for its import status.
 type AttributeAssessment struct {
 	PresentCount     int      `yaml:"present_count"`
 	UnsupportedCount int      `yaml:"unsupported_count"`

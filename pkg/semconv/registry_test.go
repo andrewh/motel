@@ -4,7 +4,6 @@ package semconv
 
 import (
 	"slices"
-	"sort"
 	"testing"
 	"testing/fstest"
 
@@ -348,7 +347,7 @@ groups:
 	require.NoError(t, err)
 
 	domains := reg.Domains()
-	sort.Strings(domains)
+	slices.Sort(domains)
 	assert.Equal(t, []string{"db", "http"}, domains)
 
 	httpGroups := reg.Domain("http")
