@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -297,6 +298,31 @@ func parseStdouttraceReader(r io.Reader) ([]Span, error) {
 	return spans, nil
 }
 
+// ErrInvalidTimestamp is returned when a span's start time, end time, or
+// duration cannot be represented as a time.Time.
+var ErrInvalidTimestamp = errors.New("invalid span timestamp")
+
+// otlpTime converts an OTLP nanosecond timestamp, rejecting values beyond
+// math.MaxInt64 that would otherwise wrap to negative times.
+func otlpTime(field string, ns otlpUint64) (time.Time, error) {
+	if uint64(ns) > math.MaxInt64 {
+		return time.Time{}, fmt.Errorf("%w: %s %d exceeds the maximum of %d", ErrInvalidTimestamp, field, uint64(ns), int64(math.MaxInt64))
+	}
+	return time.Unix(0, int64(ns)), nil
+}
+
+// jaegerTimes converts a Jaeger microsecond start time and duration,
+// rejecting negative durations and end times that overflow int64.
+func jaegerTimes(startMicros, durationMicros int64) (time.Time, time.Time, error) {
+	if durationMicros < 0 {
+		return time.Time{}, time.Time{}, fmt.Errorf("%w: negative duration %d", ErrInvalidTimestamp, durationMicros)
+	}
+	if startMicros > math.MaxInt64-durationMicros {
+		return time.Time{}, time.Time{}, fmt.Errorf("%w: startTime %d plus duration %d overflows", ErrInvalidTimestamp, startMicros, durationMicros)
+	}
+	return time.UnixMicro(startMicros), time.UnixMicro(startMicros + durationMicros), nil
+}
+
 func parseOTLP(data []byte) ([]Span, error) {
 	var req otlpTraces
 	if err := json.Unmarshal(data, &req); err != nil {
@@ -341,14 +367,23 @@ func parseOTLP(data []byte) ([]Span, error) {
 					attrs[attr.Key] = attr.Value.asString()
 				}
 
+				startTime, err := otlpTime("startTimeUnixNano", span.StartTimeUnixNano)
+				if err != nil {
+					return nil, fmt.Errorf("span %s: %w", span.SpanID.hex(), err)
+				}
+				endTime, err := otlpTime("endTimeUnixNano", span.EndTimeUnixNano)
+				if err != nil {
+					return nil, fmt.Errorf("span %s: %w", span.SpanID.hex(), err)
+				}
+
 				spans = append(spans, Span{
 					TraceID:         span.TraceID.hex(),
 					SpanID:          span.SpanID.hex(),
 					ParentID:        parentID,
 					Service:         svc,
 					Operation:       span.Name,
-					StartTime:       time.Unix(0, int64(span.StartTimeUnixNano)), //nolint:gosec // nanosecond timestamps are always positive
-					EndTime:         time.Unix(0, int64(span.EndTimeUnixNano)),   //nolint:gosec // nanosecond timestamps are always positive
+					StartTime:       startTime,
+					EndTime:         endTime,
 					IsError:         span.Status.Code.isError(),
 					Attributes:      attrs,
 					TypedAttributes: typed,
@@ -474,8 +509,10 @@ func parseJaeger(data []byte) ([]Span, error) {
 				}
 			}
 
-			startTime := time.UnixMicro(js.StartTime)
-			endTime := time.UnixMicro(js.StartTime + js.Duration)
+			startTime, endTime, err := jaegerTimes(js.StartTime, js.Duration)
+			if err != nil {
+				return nil, fmt.Errorf("span %s: %w", js.SpanID, err)
+			}
 
 			attrs := make(map[string]string)
 			typed := make(map[string]any)
