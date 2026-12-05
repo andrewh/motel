@@ -185,6 +185,9 @@ func foldedCalls(node *SpanNode, path []string) (calls []*SpanNode, errored bool
 	return calls, errored, anomalies
 }
 
+// RecordDuration adds a duration observation with the given weight to the
+// running mean and variance using Welford's algorithm. Non-positive weights
+// are ignored.
 func (o *OpStats) RecordDuration(d time.Duration, weight int) {
 	if weight <= 0 {
 		return
