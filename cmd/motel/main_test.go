@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -462,30 +464,84 @@ traffic:
 	})
 }
 
+var tracesOnly = map[string]bool{signalTraces: true}
+
+func TestCheckEndpointPerSignal(t *testing.T) {
+	listen := func(t *testing.T) string {
+		t.Helper()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = ln.Close() })
+		return ln.Addr().String()
+	}
+	closedLn, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	unreachable := closedLn.Addr().String()
+	require.NoError(t, closedLn.Close())
+	httpOpts := runOptions{protocol: "http/protobuf", protocolSet: true}
+
+	t.Run("metrics only uses metrics endpoint", func(t *testing.T) {
+		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+		t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", unreachable)
+		t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "http://"+listen(t))
+		err := checkEndpoint(httpOpts, "test.yaml", map[string]bool{signalMetrics: true})
+		require.NoError(t, err)
+	})
+
+	t.Run("logs only uses logs endpoint", func(t *testing.T) {
+		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+		t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", unreachable)
+		t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "http://"+listen(t))
+		err := checkEndpoint(httpOpts, "test.yaml", map[string]bool{signalLogs: true})
+		require.NoError(t, err)
+	})
+
+	t.Run("unreachable signal is named when targets differ", func(t *testing.T) {
+		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+		t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://"+listen(t))
+		t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "http://"+unreachable)
+		err := checkEndpoint(httpOpts, "test.yaml", map[string]bool{signalTraces: true, signalMetrics: true})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "cannot reach OTLP collector for metrics at "+unreachable)
+	})
+
+	t.Run("shared target omits signal name", func(t *testing.T) {
+		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://"+unreachable)
+		err := checkEndpoint(httpOpts, "test.yaml", map[string]bool{signalTraces: true, signalMetrics: true, signalLogs: true})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "cannot reach OTLP collector at "+unreachable)
+	})
+
+	t.Run("no enabled signals skips the check", func(t *testing.T) {
+		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://"+unreachable)
+		require.NoError(t, checkEndpoint(httpOpts, "test.yaml", map[string]bool{}))
+	})
+}
+
 func TestCheckEndpoint(t *testing.T) {
 	t.Parallel()
 
 	t.Run("unreachable default endpoint", func(t *testing.T) {
 		t.Parallel()
-		err := checkEndpoint(runOptions{protocol: "http/protobuf", protocolSet: true}, "test.yaml")
+		err := checkEndpoint(runOptions{protocol: "http/protobuf", protocolSet: true}, "test.yaml", tracesOnly)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "cannot reach OTLP collector at localhost:4318")
 		assert.Contains(t, err.Error(), "--stdout")
 		assert.Contains(t, err.Error(), "--endpoint")
 		assert.Contains(t, err.Error(), "Without --duration, motel runs for 1 minute")
-		assert.Contains(t, err.Error(), "test.yaml")
+		assert.Contains(t, err.Error(), "test.yaml", tracesOnly)
 	})
 
 	t.Run("unreachable grpc default endpoint", func(t *testing.T) {
 		t.Parallel()
-		err := checkEndpoint(runOptions{protocol: "grpc", protocolSet: true}, "test.yaml")
+		err := checkEndpoint(runOptions{protocol: "grpc", protocolSet: true}, "test.yaml", tracesOnly)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "cannot reach OTLP collector at localhost:4317")
 	})
 
 	t.Run("unreachable custom endpoint", func(t *testing.T) {
 		t.Parallel()
-		err := checkEndpoint(runOptions{endpoint: "192.0.2.1:9999", endpointSet: true, protocol: "http/protobuf", protocolSet: true}, "test.yaml")
+		err := checkEndpoint(runOptions{endpoint: "192.0.2.1:9999", endpointSet: true, protocol: "http/protobuf", protocolSet: true}, "test.yaml", tracesOnly)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "cannot reach OTLP collector at 192.0.2.1:9999")
 	})
@@ -496,7 +552,7 @@ func TestCheckEndpoint(t *testing.T) {
 		require.NoError(t, err)
 		defer ln.Close() //nolint:errcheck // best-effort close in test
 
-		err = checkEndpoint(runOptions{endpoint: ln.Addr().String(), endpointSet: true, protocol: "http/protobuf", protocolSet: true}, "test.yaml")
+		err = checkEndpoint(runOptions{endpoint: ln.Addr().String(), endpointSet: true, protocol: "http/protobuf", protocolSet: true}, "test.yaml", tracesOnly)
 		require.NoError(t, err)
 	})
 
@@ -506,13 +562,13 @@ func TestCheckEndpoint(t *testing.T) {
 		require.NoError(t, err)
 		defer ln.Close() //nolint:errcheck // best-effort close in test
 
-		err = checkEndpoint(runOptions{endpoint: "http://" + ln.Addr().String() + "/v1/traces", endpointSet: true, protocol: "http/protobuf", protocolSet: true}, "test.yaml")
+		err = checkEndpoint(runOptions{endpoint: "http://" + ln.Addr().String() + "/v1/traces", endpointSet: true, protocol: "http/protobuf", protocolSet: true}, "test.yaml", tracesOnly)
 		require.NoError(t, err)
 	})
 
 	t.Run("endpoint without port gets default", func(t *testing.T) {
 		t.Parallel()
-		err := checkEndpoint(runOptions{endpoint: "192.0.2.1", endpointSet: true, protocol: "http/protobuf", protocolSet: true}, "test.yaml")
+		err := checkEndpoint(runOptions{endpoint: "192.0.2.1", endpointSet: true, protocol: "http/protobuf", protocolSet: true}, "test.yaml", tracesOnly)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "192.0.2.1:4318")
 	})
@@ -1800,4 +1856,86 @@ func TestImportReport(t *testing.T) {
 	cfg, err := synth.ParseConfig(out.Bytes())
 	require.NoError(t, err)
 	require.NotNil(t, cfg.Import)
+}
+
+const replayTopology = "version: 1\nmode: replay\nrecording: rec.jsonl\n"
+
+const replayRecording = `{"trace_id":"t1","spans":[` +
+	`{"span_id":"a","service":"api","operation":"GET /x","start":"2024-01-01T00:00:00Z","end":"2024-01-01T00:00:00.1Z"},` +
+	`{"span_id":"b","parent_id":"a","service":"db","operation":"query","start":"2024-01-01T00:00:00.01Z","end":"2024-01-01T00:00:00.06Z"}]}
+{"trace_id":"t2","spans":[` +
+	`{"span_id":"c","service":"api","operation":"GET /x","start":"2024-01-01T00:00:01Z","end":"2024-01-01T00:00:01.1Z"}]}
+`
+
+func writeReplayFixture(t *testing.T, recording *string) string {
+	t.Helper()
+	dir := t.TempDir()
+	topoPath := filepath.Join(dir, "replay.yaml")
+	require.NoError(t, os.WriteFile(topoPath, []byte(replayTopology), 0o600))
+	if recording != nil {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "rec.jsonl"), []byte(*recording), 0o600))
+	}
+	return topoPath
+}
+
+func TestValidateReplayTopology(t *testing.T) {
+	t.Parallel()
+
+	t.Run("valid recording", func(t *testing.T) {
+		t.Parallel()
+		rec := replayRecording
+		path := writeReplayFixture(t, &rec)
+		root := rootCmd()
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetArgs([]string{"validate", path})
+		require.NoError(t, root.Execute())
+		assert.Contains(t, out.String(), "Configuration valid (replay): 2 traces, 3 spans across 2 services")
+	})
+
+	t.Run("missing recording", func(t *testing.T) {
+		t.Parallel()
+		path := writeReplayFixture(t, nil)
+		root := rootCmd()
+		root.SetArgs([]string{"validate", path})
+		err := root.Execute()
+		require.Error(t, err)
+		assert.ErrorIs(t, err, os.ErrNotExist)
+		assert.Contains(t, err.Error(), "opening recording")
+	})
+
+	t.Run("empty recording", func(t *testing.T) {
+		t.Parallel()
+		empty := ""
+		path := writeReplayFixture(t, &empty)
+		root := rootCmd()
+		root.SetArgs([]string{"validate", path})
+		err := root.Execute()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "contains no spans")
+	})
+
+	t.Run("malformed recording", func(t *testing.T) {
+		t.Parallel()
+		bad := "not json\n"
+		path := writeReplayFixture(t, &bad)
+		root := rootCmd()
+		root.SetArgs([]string{"validate", path})
+		err := root.Execute()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "reading recording")
+	})
+
+	t.Run("URL topology with relative recording", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(replayTopology))
+		}))
+		t.Cleanup(srv.Close)
+		root := rootCmd()
+		root.SetArgs([]string{"validate", srv.URL + "/replay.yaml"})
+		err := root.Execute()
+		require.Error(t, err)
+		assert.ErrorIs(t, err, synth.ErrRemoteRecording)
+	})
 }

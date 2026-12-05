@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -480,6 +479,20 @@ func validateCmd() *cobra.Command {
 			if err := synth.ValidateConfig(cfg); err != nil {
 				return err
 			}
+			if cfg.Mode == synth.ModeReplay {
+				_, info, err := scanReplayRecording(args[0], cfg)
+				if err != nil {
+					return err
+				}
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Configuration valid (replay): %d %s, %d %s across %d %s\n\n"+
+					"To replay the recording:\n"+
+					"  motel run --stdout %s\n",
+					info.Traces, plural(info.Traces, "trace", "traces"),
+					info.Spans, plural(info.Spans, "span", "spans"),
+					len(info.Services), plural(len(info.Services), "service", "services"),
+					args[0])
+				return nil
+			}
 			reg, err := loadRegistry(semconvDir)
 			if err != nil {
 				return err
@@ -755,10 +768,20 @@ func newRunRng(seed, stream uint64) *rand.Rand {
 	return rand.New(rand.NewPCG(seed, stream)) //nolint:gosec // synthetic data, not security-sensitive
 }
 
+const (
+	signalTraces  = "traces"
+	signalMetrics = "metrics"
+	signalLogs    = "logs"
+)
+
+// orderedSignals lists signals in a fixed order so endpoint checks and their
+// error messages are deterministic.
+var orderedSignals = []string{signalTraces, signalMetrics, signalLogs}
+
 var validSignals = map[string]bool{
-	"traces":  true,
-	"metrics": true,
-	"logs":    true,
+	signalTraces:  true,
+	signalMetrics: true,
+	signalLogs:    true,
 }
 
 var validProtocols = map[string]bool{
@@ -860,19 +883,51 @@ func dialEndpoint(endpoint, protocol string) (string, error) {
 	return resolved.hostPort, nil
 }
 
-func checkEndpoint(opts runOptions, configPath string) error {
-	cfg, err := resolveOTLPConfig(opts, "traces")
-	if err != nil {
-		return err
+// checkEndpoint dials the resolved OTLP endpoint of every enabled signal,
+// dialling each distinct host:port once. When enabled signals resolve to more
+// than one target, the error names the signal whose collector is unreachable.
+func checkEndpoint(opts runOptions, configPath string, enabledSignals map[string]bool) error {
+	type target struct {
+		signal   string
+		endpoint string
+		protocol string
 	}
-	host, err := dialEndpoint(cfg.endpoint, cfg.protocol)
-	if err != nil {
-		return fmt.Errorf("cannot reach OTLP collector at %s\n\n"+
+	var targets []target
+	seen := make(map[string]bool)
+	for _, signal := range orderedSignals {
+		if !enabledSignals[signal] {
+			continue
+		}
+		cfg, err := resolveOTLPConfig(opts, signal)
+		if err != nil {
+			return err
+		}
+		resolved, err := resolveEndpoint(cfg.endpoint, cfg.protocol)
+		if err != nil {
+			return err
+		}
+		if seen[resolved.hostPort] {
+			continue
+		}
+		seen[resolved.hostPort] = true
+		targets = append(targets, target{signal, cfg.endpoint, cfg.protocol})
+	}
+
+	for _, tgt := range targets {
+		host, err := dialEndpoint(tgt.endpoint, tgt.protocol)
+		if err == nil {
+			continue
+		}
+		subject := "OTLP collector"
+		if len(targets) > 1 {
+			subject = fmt.Sprintf("OTLP collector for %s", tgt.signal)
+		}
+		return fmt.Errorf("cannot reach %s at %s\n\n"+
 			"To emit signals as JSON to the terminal, use --stdout:\n"+
 			"  motel run --stdout --duration 10s %s\n\n"+
 			"To send to a specific collector, use --endpoint:\n"+
 			"  motel run --endpoint collector.example.com:4318 %s\n\n"+
-			"Without --duration, motel runs for 1 minute", host, configPath, configPath)
+			"Without --duration, motel runs for 1 minute", subject, host, configPath, configPath)
 	}
 	return nil
 }
@@ -937,7 +992,7 @@ func runGenerate(ctx context.Context, configPath string, opts runOptions) error 
 	}
 
 	if !opts.stdout {
-		if err := checkEndpoint(opts, configPath); err != nil {
+		if err := checkEndpoint(opts, configPath, enabledSignals); err != nil {
 			return err
 		}
 	}
@@ -1041,6 +1096,31 @@ func runGenerate(ctx context.Context, configPath string, opts runOptions) error 
 	return json.NewEncoder(os.Stderr).Encode(stats)
 }
 
+// plural returns singular when n is 1 and pluralForm otherwise.
+func plural(n int, singular, pluralForm string) string {
+	if n == 1 {
+		return singular
+	}
+	return pluralForm
+}
+
+// scanReplayRecording resolves a replay topology's recording path and scans
+// it, failing when the recording cannot be read or contains no spans.
+func scanReplayRecording(configPath string, cfg *synth.Config) (string, synth.RecordingInfo, error) {
+	recordingPath, err := synth.ResolveRecordingPath(configPath, cfg.Recording)
+	if err != nil {
+		return "", synth.RecordingInfo{}, err
+	}
+	info, err := synth.ScanRecording(recordingPath)
+	if err != nil {
+		return "", synth.RecordingInfo{}, err
+	}
+	if info.Spans == 0 {
+		return "", synth.RecordingInfo{}, fmt.Errorf("recording %q contains no spans", recordingPath)
+	}
+	return recordingPath, info, nil
+}
+
 // runReplay re-emits a recorded trace sidecar referenced by a replay-mode
 // config. It discovers services from the recording, builds trace providers for
 // them, and streams the recording through the emission pipeline.
@@ -1056,24 +1136,13 @@ func runReplay(ctx context.Context, configPath string, cfg *synth.Config, opts r
 		return err
 	}
 
-	// Resolve the recording path relative to the config file when relative.
-	recordingPath := cfg.Recording
-	if !filepath.IsAbs(recordingPath) {
-		if dir := filepath.Dir(configPath); dir != "" && dir != "." {
-			recordingPath = filepath.Join(dir, recordingPath)
-		}
-	}
-
-	info, err := synth.ScanRecording(recordingPath)
+	recordingPath, info, err := scanReplayRecording(configPath, cfg)
 	if err != nil {
 		return err
 	}
-	if len(info.Services) == 0 {
-		return fmt.Errorf("recording %q contains no spans", recordingPath)
-	}
 
 	if !opts.stdout {
-		if err := checkEndpoint(opts, configPath); err != nil {
+		if err := checkEndpoint(opts, configPath, map[string]bool{signalTraces: true}); err != nil {
 			return err
 		}
 	}

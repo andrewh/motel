@@ -3,7 +3,9 @@ package synth
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -433,5 +435,39 @@ func TestReaderReplayTwoPass(t *testing.T) {
 	}
 	if !earliest.Equal(anchor) {
 		t.Errorf("earliest replayed start = %v, want anchor %v", earliest, anchor)
+	}
+}
+
+func TestResolveRecordingPath(t *testing.T) {
+	abs := filepath.Join(t.TempDir(), "rec.jsonl")
+	tests := []struct {
+		name      string
+		topology  string
+		recording string
+		want      string
+		wantErr   error
+	}{
+		{"relative to topology dir", "dir/sub/topo.yaml", "rec.jsonl", filepath.Join("dir", "sub", "rec.jsonl"), nil},
+		{"topology in working dir", "topo.yaml", "rec.jsonl", "rec.jsonl", nil},
+		{"absolute recording", "dir/topo.yaml", abs, abs, nil},
+		{"absolute recording with URL topology", "https://example.com/topo.yaml", abs, abs, nil},
+		{"relative recording with URL topology", "https://example.com/topo.yaml", "rec.jsonl", "", ErrRemoteRecording},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ResolveRecordingPath(tt.topology, tt.recording)
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("error = %v, want %v", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("path = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
