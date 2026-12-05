@@ -12,6 +12,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // metricInstrument holds one OTel instrument and its recording configuration.
@@ -348,7 +349,8 @@ func buildMetricAttrs(attrGens Attributes, operation string, rng *rand.Rand) met
 	return metric.WithAttributes(attrs...)
 }
 
-// Observe records metrics derived from the completed span.
+// Observe records metrics derived from the completed span. The span context
+// is passed to each recording so the SDK can attach trace exemplars.
 // Note: metric data points are timestamped at collection time by the OTel SDK's
 // PeriodicReader. The Metrics API does not support caller-supplied timestamps;
 // time offsets are applied at export time by NewTimeOffsetMetricExporter.
@@ -357,6 +359,7 @@ func (m *MetricObserver) Observe(info SpanInfo) {
 	if len(instruments) == 0 {
 		return
 	}
+	ctx := trace.ContextWithSpanContext(context.Background(), info.SpanContext)
 
 	for i := range instruments {
 		inst := &instruments[i]
@@ -379,24 +382,24 @@ func (m *MetricObserver) Observe(info SpanInfo) {
 
 		switch {
 		case inst.int64Counter != nil:
-			inst.int64Counter.Add(context.Background(), 1, attrs)
+			inst.int64Counter.Add(ctx, 1, attrs)
 
 		case inst.float64Counter != nil:
-			inst.float64Counter.Add(context.Background(), max(0, sampledValue), attrs)
+			inst.float64Counter.Add(ctx, max(0, sampledValue), attrs)
 
 		case inst.int64UpDownCounter != nil:
 			// -1 on span end (the +1 happens in ObserveStart)
-			inst.int64UpDownCounter.Add(context.Background(), -1, attrs)
+			inst.int64UpDownCounter.Add(ctx, -1, attrs)
 
 		case inst.float64UpDownCounter != nil:
-			inst.float64UpDownCounter.Add(context.Background(), sampledValue, attrs)
+			inst.float64UpDownCounter.Add(ctx, sampledValue, attrs)
 
 		case inst.float64Histogram != nil:
 			if inst.value != nil {
-				inst.float64Histogram.Record(context.Background(), sampledValue, attrs)
+				inst.float64Histogram.Record(ctx, sampledValue, attrs)
 			} else {
 				duration := durationInUnit(info.Duration, inst.unit)
-				inst.float64Histogram.Record(context.Background(), duration, attrs)
+				inst.float64Histogram.Record(ctx, duration, attrs)
 			}
 		}
 	}
