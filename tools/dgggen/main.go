@@ -139,11 +139,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: dgggen -n 100 -seed 1 -out path/")
 		os.Exit(1)
 	}
-	if err := os.MkdirAll(*outFlag, 0o755); err != nil {
+	if err := os.MkdirAll(*outFlag, 0o755); err != nil { //nolint:gosec // generated corpus is shared, readable output
 		fatal(err)
 	}
 
-	r := rand.New(rand.NewSource(*seedFlag))
+	r := rand.New(rand.NewSource(*seedFlag)) //nolint:gosec // seeded synthetic corpus, not security-sensitive
 	for i := range *nFlag {
 		g := generate(r)
 		data, err := json.MarshalIndent(g, "", "    ")
@@ -151,7 +151,7 @@ func main() {
 			fatal(err)
 		}
 		path := filepath.Join(*outFlag, fmt.Sprintf("graph_%03d.json", i+1))
-		if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil { //nolint:gosec // generated corpus is shared, readable output
 			fatal(err)
 		}
 	}

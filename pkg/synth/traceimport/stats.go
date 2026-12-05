@@ -135,11 +135,12 @@ func (c *StatsCollector) walkNode(node *SpanNode, ancestors []string) {
 	// Vote on call style if this operation makes 2+ effective calls.
 	if len(calls) >= 2 {
 		vote := c.getCallStyle(svc, node.Span.Operation)
-		if isParallel(calls) {
+		switch {
+		case isParallel(calls):
 			vote.Parallel++
-		} else if isSequential(calls) {
+		case isSequential(calls):
 			vote.Sequential++
-		} else {
+		default:
 			// Ambiguous — count as parallel (engine default)
 			vote.Parallel++
 		}

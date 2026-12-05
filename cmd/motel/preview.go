@@ -99,7 +99,7 @@ func runPreview(cmd *cobra.Command, configPath string, duration time.Duration, o
 		}
 	}
 
-	var w io.Writer = cmd.OutOrStdout()
+	w := io.Writer(cmd.OutOrStdout())
 	if output != "" {
 		f, err := os.Create(output) //nolint:gosec // user-supplied output path is expected
 		if err != nil {
@@ -195,7 +195,7 @@ func renderSVG(w io.Writer, samples []rateSample, scenarios []synth.Scenario, ti
 	maxRate *= 1.1 // headroom
 
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d">`, svgWidth, svgHeight, svgWidth, svgHeight))
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d">`, svgWidth, svgHeight, svgWidth, svgHeight)
 	b.WriteString("\n<style>\n")
 	b.WriteString("  text { font-family: -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #333; }\n")
 	b.WriteString("  .title { font-size: 14px; font-weight: 600; }\n")
@@ -208,11 +208,11 @@ func renderSVG(w io.Writer, samples []rateSample, scenarios []synth.Scenario, ti
 	b.WriteString("</style>\n")
 
 	// Background
-	b.WriteString(fmt.Sprintf(`<rect width="%d" height="%d" fill="white"/>`, svgWidth, svgHeight))
+	fmt.Fprintf(&b, `<rect width="%d" height="%d" fill="white"/>`, svgWidth, svgHeight)
 	b.WriteString("\n")
 
 	// Title
-	b.WriteString(fmt.Sprintf(`<text x="%d" y="24" class="title">%s</text>`, marginLeft, xmlEscape(title)))
+	fmt.Fprintf(&b, `<text x="%d" y="24" class="title">%s</text>`, marginLeft, xmlEscape(title))
 	b.WriteString("\n")
 
 	// Scenario shading (labels rendered later, after the rate line)
@@ -222,17 +222,17 @@ func renderSVG(w io.Writer, samples []rateSample, scenarios []synth.Scenario, ti
 		if w < 1 {
 			w = 1
 		}
-		b.WriteString(fmt.Sprintf(`<rect x="%d" y="%d" width="%d" height="%d" class="scenario-rect"/>`, x, marginTop, w, plotHeight))
+		fmt.Fprintf(&b, `<rect x="%d" y="%d" width="%d" height="%d" class="scenario-rect"/>`, x, marginTop, w, plotHeight)
 		b.WriteString("\n")
 	}
 
 	// Grid lines and Y-axis tick labels
 	for i := 0; i <= gridLines; i++ {
 		y := marginTop + plotHeight - int(float64(i)*float64(plotHeight)/float64(gridLines))
-		b.WriteString(fmt.Sprintf(`<line x1="%d" y1="%d" x2="%d" y2="%d" class="grid"/>`, marginLeft, y, marginLeft+plotWidth, y))
+		fmt.Fprintf(&b, `<line x1="%d" y1="%d" x2="%d" y2="%d" class="grid"/>`, marginLeft, y, marginLeft+plotWidth, y)
 		b.WriteString("\n")
 		rate := maxRate * float64(i) / float64(gridLines)
-		b.WriteString(fmt.Sprintf(`<text x="%d" y="%d" text-anchor="end" class="tick-label">%s</text>`, marginLeft-6, y+4, formatRate(rate)))
+		fmt.Fprintf(&b, `<text x="%d" y="%d" text-anchor="end" class="tick-label">%s</text>`, marginLeft-6, y+4, formatRate(rate))
 		b.WriteString("\n")
 	}
 
@@ -244,14 +244,14 @@ func renderSVG(w io.Writer, samples []rateSample, scenarios []synth.Scenario, ti
 	for i := 0; i <= tickCount; i++ {
 		x := marginLeft + int(float64(i)*float64(plotWidth)/float64(tickCount))
 		elapsed := time.Duration(float64(i) * float64(totalDuration) / float64(tickCount))
-		b.WriteString(fmt.Sprintf(`<text x="%d" y="%d" text-anchor="middle" class="tick-label">%s</text>`, x, svgHeight-marginBottom+20, formatElapsed(elapsed)))
+		fmt.Fprintf(&b, `<text x="%d" y="%d" text-anchor="middle" class="tick-label">%s</text>`, x, svgHeight-marginBottom+20, formatElapsed(elapsed))
 		b.WriteString("\n")
 	}
 
 	// Axis labels
-	b.WriteString(fmt.Sprintf(`<text x="%d" y="%d" text-anchor="middle" class="axis-label">elapsed time</text>`, marginLeft+plotWidth/2, svgHeight-8))
+	fmt.Fprintf(&b, `<text x="%d" y="%d" text-anchor="middle" class="axis-label">elapsed time</text>`, marginLeft+plotWidth/2, svgHeight-8)
 	b.WriteString("\n")
-	b.WriteString(fmt.Sprintf(`<text x="16" y="%d" text-anchor="middle" transform="rotate(-90,16,%d)" class="axis-label">traces/s</text>`, marginTop+plotHeight/2, marginTop+plotHeight/2))
+	fmt.Fprintf(&b, `<text x="16" y="%d" text-anchor="middle" transform="rotate(-90,16,%d)" class="axis-label">traces/s</text>`, marginTop+plotHeight/2, marginTop+plotHeight/2)
 	b.WriteString("\n")
 
 	// Rate polyline
@@ -262,9 +262,9 @@ func renderSVG(w io.Writer, samples []rateSample, scenarios []synth.Scenario, ti
 		if i > 0 {
 			points.WriteString(" ")
 		}
-		points.WriteString(fmt.Sprintf("%.1f,%.1f", x, y))
+		fmt.Fprintf(&points, "%.1f,%.1f", x, y)
 	}
-	b.WriteString(fmt.Sprintf(`<polyline points="%s" class="rate-line"/>`, points.String()))
+	fmt.Fprintf(&b, `<polyline points="%s" class="rate-line"/>`, points.String())
 	b.WriteString("\n")
 
 	// Scenario labels (rendered after rate line so text is not obscured)
@@ -272,12 +272,12 @@ func renderSVG(w io.Writer, samples []rateSample, scenarios []synth.Scenario, ti
 	for i, sc := range scenarios {
 		x := marginLeft + int(float64(plotWidth)*float64(sc.Start)/float64(totalDuration))
 		y := marginTop + 12 + i*scenarioLabelHeight
-		b.WriteString(fmt.Sprintf(`<text x="%d" y="%d" class="scenario-label">%s</text>`, x+2, y, xmlEscape(sc.Name)))
+		fmt.Fprintf(&b, `<text x="%d" y="%d" class="scenario-label">%s</text>`, x+2, y, xmlEscape(sc.Name))
 		b.WriteString("\n")
 	}
 
 	// Plot area border
-	b.WriteString(fmt.Sprintf(`<rect x="%d" y="%d" width="%d" height="%d" fill="none" stroke="#ccc" stroke-width="1"/>`, marginLeft, marginTop, plotWidth, plotHeight))
+	fmt.Fprintf(&b, `<rect x="%d" y="%d" width="%d" height="%d" fill="none" stroke="#ccc" stroke-width="1"/>`, marginLeft, marginTop, plotWidth, plotHeight)
 	b.WriteString("\n")
 
 	b.WriteString("</svg>\n")

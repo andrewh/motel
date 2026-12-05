@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -540,7 +541,7 @@ func importCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var r io.Reader = os.Stdin
 			if len(args) == 1 {
-				f, err := os.Open(args[0]) //nolint:gosec // user-supplied file path is expected
+				f, err := os.Open(args[0])
 				if err != nil {
 					return fmt.Errorf("opening input: %w", err)
 				}
@@ -550,7 +551,7 @@ func importCmd() *cobra.Command {
 
 			var recordTo io.Writer
 			if recordPath != "" {
-				rf, err := os.Create(recordPath)
+				rf, err := os.Create(recordPath) //nolint:gosec // user-supplied recording path is expected
 				if err != nil {
 					return fmt.Errorf("creating recording file: %w", err)
 				}
@@ -895,7 +896,8 @@ func dialEndpoint(endpoint, protocol string) (string, error) {
 	if err != nil {
 		return endpoint, err
 	}
-	conn, err := net.DialTimeout("tcp", resolved.hostPort, connectCheckTimeout)
+	dialer := net.Dialer{Timeout: connectCheckTimeout}
+	conn, err := dialer.DialContext(context.Background(), "tcp", resolved.hostPort)
 	if err != nil {
 		return resolved.hostPort, err
 	}
@@ -939,7 +941,7 @@ func newPprofMux() *http.ServeMux {
 
 func runGenerate(ctx context.Context, configPath string, opts runOptions) error {
 	if opts.pprofAddr != "" {
-		pprofListener, listenErr := net.Listen("tcp", opts.pprofAddr)
+		pprofListener, listenErr := (&net.ListenConfig{}).Listen(ctx, "tcp", opts.pprofAddr)
 		if listenErr != nil {
 			return fmt.Errorf("starting pprof server: %w", listenErr)
 		}
@@ -950,16 +952,16 @@ func runGenerate(ctx context.Context, configPath string, opts runOptions) error 
 			ReadHeaderTimeout: pprofReadHeaderTimeout,
 		}
 		go func() {
-			fmt.Fprintf(opts.errOut(), "pprof server listening on %s\n", pprofListener.Addr())
-			if err := pprofServer.Serve(pprofListener); err != nil && err != http.ErrServerClosed { //nolint:gosec // pprof server is opt-in via flag
-				fmt.Fprintf(opts.errOut(), "pprof server error: %v\n", err)
+			_, _ = fmt.Fprintf(opts.errOut(), "pprof server listening on %s\n", pprofListener.Addr())
+			if err := pprofServer.Serve(pprofListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				_, _ = fmt.Fprintf(opts.errOut(), "pprof server error: %v\n", err)
 			}
 		}()
 		defer func() {
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 			defer cancel()
 			if err := pprofServer.Shutdown(shutdownCtx); err != nil {
-				fmt.Fprintf(opts.errOut(), "pprof server shutdown error: %v\n", err)
+				_, _ = fmt.Fprintf(opts.errOut(), "pprof server shutdown error: %v\n", err)
 			}
 		}()
 	}
@@ -1045,7 +1047,7 @@ func runGenerate(ctx context.Context, configPath string, opts runOptions) error 
 
 	if enabledSignals["metrics"] {
 		if !topoHasMetrics(topo) {
-			fmt.Fprintln(opts.errOut(), "warning: --signals includes metrics but the topology defines no metric instruments; no metric data will be emitted. Add a metrics: section to at least one service or operation.")
+			_, _ = fmt.Fprintln(opts.errOut(), "warning: --signals includes metrics but the topology defines no metric instruments; no metric data will be emitted. Add a metrics: section to at least one service or operation.")
 		}
 		meters, shutdownMetrics, mErr := createMetricProviders(ctx, opts, serviceResources)
 		if mErr != nil {
@@ -1359,7 +1361,7 @@ func createMetricProviders(ctx context.Context, opts runOptions, resources map[s
 		defer cancel()
 		shutdownAll(shutdownCtx, providers, "meter provider", opts.errOut())
 		if err := exporter.Shutdown(shutdownCtx); err != nil {
-			fmt.Fprintf(opts.errOut(), "error shutting down metric exporter: %v\n", err)
+			_, _ = fmt.Fprintf(opts.errOut(), "error shutting down metric exporter: %v\n", err)
 		}
 	}
 	return meters, shutdown, nil
@@ -1527,7 +1529,7 @@ func shutdownAll[S shutdownable](ctx context.Context, items []S, label string, e
 		wg.Go(func() {
 			if err := item.Shutdown(ctx); err != nil {
 				errMu.Lock()
-				fmt.Fprintf(errOut, "error shutting down %s: %v\n", label, err)
+				_, _ = fmt.Fprintf(errOut, "error shutting down %s: %v\n", label, err)
 				errMu.Unlock()
 			}
 		})

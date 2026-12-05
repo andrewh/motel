@@ -30,7 +30,7 @@ var ErrNoCollector = errors.New("no collector binary found")
 // back to "otelcol" on PATH. The boolean reports whether one was found.
 func CollectorBinary() (string, bool) {
 	if p := os.Getenv(BinaryEnv); p != "" {
-		if _, err := os.Stat(p); err == nil {
+		if _, err := os.Stat(p); err == nil { //nolint:gosec // collector path is operator-controlled
 			return p, true
 		}
 		return "", false
@@ -83,7 +83,7 @@ func componentNames(bin string) (map[string]struct{}, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), componentsTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "components").Output() //nolint:gosec // binary path is operator-controlled
+	out, err := exec.CommandContext(ctx, bin, "components").Output()
 	if err != nil {
 		return nil, fmt.Errorf("listing collector components: %w", err)
 	}
@@ -260,12 +260,12 @@ func StartMulti(config string, sinks ...*Sink) (*Collector, error) {
 		return nil, err
 	}
 	stderrPath := filepath.Join(dir, "collector.stderr")
-	stderr, err := os.Create(stderrPath)
+	stderr, err := os.Create(stderrPath) //nolint:gosec // path is inside a directory created by os.MkdirTemp
 	if err != nil {
 		return nil, err
 	}
 
-	cmd := exec.Command(bin, "--config", configPath) //nolint:gosec // binary path is operator-controlled
+	cmd := exec.Command(bin, "--config", configPath) //nolint:gosec,noctx // binary path is operator-controlled; lifetime is managed by Stop
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		_ = stderr.Close()
@@ -306,7 +306,7 @@ func (c *Collector) awaitReady(healthPort int) error {
 		default:
 		}
 
-		resp, err := client.Get(healthURL)
+		resp, err := getHealth(client, healthURL)
 		if err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
@@ -316,6 +316,18 @@ func (c *Collector) awaitReady(healthPort int) error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return fmt.Errorf("collector not ready within timeout\n%s", c.stderrTail())
+}
+
+// getHealth issues a single health check request bounded by the client's
+// timeout.
+func getHealth(client *http.Client, url string) (*http.Response, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), client.Timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	return client.Do(req)
 }
 
 // Stop terminates the collector and waits for it to exit.
@@ -356,7 +368,7 @@ func renderConfig(config string, params configParams) (string, error) {
 // collector binding the port, but it is small and acceptable for a test
 // harness.
 func freePort() (int, error) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, err
 	}
