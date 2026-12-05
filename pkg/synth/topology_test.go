@@ -559,3 +559,62 @@ func TestBuildTopologyLogs(t *testing.T) {
 		assert.Contains(t, err.Error(), "invalid delay")
 	})
 }
+
+func TestBuildTopologyRejectsMalformedStateConfig(t *testing.T) {
+	t.Parallel()
+
+	validBackpressure := func() *BackpressureConfig {
+		return &BackpressureConfig{LatencyThreshold: "50ms", DurationMultiplier: 2, ErrorRateAdd: "0.1"}
+	}
+	validBreaker := func() *CircuitBreakerConfig {
+		return &CircuitBreakerConfig{FailureThreshold: 3, Window: "10s", Cooldown: "30s"}
+	}
+
+	tests := []struct {
+		name    string
+		mutate  func(*OperationConfig)
+		wantErr string
+	}{
+		{"backpressure latency_threshold", func(o *OperationConfig) { o.Backpressure.LatencyThreshold = "soon" }, "backpressure: invalid latency_threshold"},
+		{"backpressure missing latency_threshold", func(o *OperationConfig) { o.Backpressure.LatencyThreshold = "" }, "backpressure: invalid latency_threshold"},
+		{"backpressure error_rate_add", func(o *OperationConfig) { o.Backpressure.ErrorRateAdd = "lots" }, "backpressure: invalid error_rate_add"},
+		{"circuit_breaker window", func(o *OperationConfig) { o.CircuitBreaker.Window = "ages" }, "circuit_breaker: invalid window"},
+		{"circuit_breaker cooldown", func(o *OperationConfig) { o.CircuitBreaker.Cooldown = "later" }, "circuit_breaker: invalid cooldown"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			op := OperationConfig{
+				Name:           "get",
+				Duration:       "10ms",
+				Backpressure:   validBackpressure(),
+				CircuitBreaker: validBreaker(),
+			}
+			tt.mutate(&op)
+			cfg := &Config{
+				Services: []ServiceConfig{{Name: "api", Operations: []OperationConfig{op}}},
+				Traffic:  TrafficConfig{Rate: "10/s"},
+			}
+			_, err := BuildTopology(cfg)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), `service "api" operation "get": `+tt.wantErr)
+		})
+	}
+
+	t.Run("valid values build", func(t *testing.T) {
+		t.Parallel()
+		cfg := &Config{
+			Services: []ServiceConfig{{Name: "api", Operations: []OperationConfig{{
+				Name: "get", Duration: "10ms", Backpressure: validBackpressure(), CircuitBreaker: validBreaker(),
+			}}}},
+			Traffic: TrafficConfig{Rate: "10/s"},
+		}
+		topo, err := BuildTopology(cfg)
+		require.NoError(t, err)
+		op := topo.Services["api"].Operations["get"]
+		assert.Equal(t, 50*time.Millisecond, op.Backpressure.LatencyThreshold)
+		assert.InDelta(t, 0.1, op.Backpressure.ErrorRateAdd, 1e-9)
+		assert.Equal(t, 10*time.Second, op.CircuitBreaker.Window)
+		assert.Equal(t, 30*time.Second, op.CircuitBreaker.Cooldown)
+	})
+}
