@@ -31,6 +31,10 @@ const (
 	assessmentSeed         = 253
 )
 
+// ImportEvidence records how a span-based import was assessed: the source
+// capture it was inferred from, the fit tolerances and model sampling used,
+// and per-operation evidence. It is written under the top-level import
+// mapping of the inferred topology and has no effect at runtime.
 type ImportEvidence struct {
 	RequestedMinSamples int                                 `yaml:"requested_min_samples"`
 	ResourceOmissions   map[string]int                      `yaml:"resource_omissions"`
@@ -51,6 +55,9 @@ type ImportEvidence struct {
 	Operations          map[OperationKey]*OperationEvidence `yaml:"-"`
 }
 
+// OperationEvidence collects the inference, attribute, and latency evidence
+// for one imported operation. RetainedAttributes holds the constant
+// attributes promoted onto the operation and is not serialised.
 type OperationEvidence struct {
 	Inference          InferenceEvidence                     `yaml:"inference"`
 	Attributes         AttributeEvidence                     `yaml:"attributes"`
@@ -58,6 +65,9 @@ type OperationEvidence struct {
 	Latency            LatencyEvidence                       `yaml:"latency"`
 }
 
+// LatencyEvidence assesses how well an operation's modelled duration matches
+// the observed spans, both for its own time (excluding child spans) and for
+// its total time.
 type LatencyEvidence struct {
 	ImportStatus       string      `yaml:"import_status"`
 	ObservationCount   int         `yaml:"observation_count"`
@@ -67,11 +77,17 @@ type LatencyEvidence struct {
 	Reasons            []string    `yaml:"reasons"`
 }
 
+// Quantiles holds the median and 95th percentile of a duration sample, in
+// nanoseconds.
 type Quantiles struct {
 	MedianNS float64 `yaml:"median_ns"`
 	P95NS    float64 `yaml:"p95_ns"`
 }
 
+// FitEvidence compares observed and modelled duration quantiles for one
+// latency measure. ImportStatus reports whether the model fits within the
+// tolerances recorded in ImportEvidence, fits poorly, or has too few
+// observations to judge.
 type FitEvidence struct {
 	ImportStatus     string    `yaml:"import_status"`
 	ObservationCount int       `yaml:"observation_count"`
@@ -81,6 +97,7 @@ type FitEvidence struct {
 	Reasons          []string  `yaml:"reasons"`
 }
 
+// OperationKey identifies an operation by service and operation name.
 type OperationKey struct {
 	Service   string `yaml:"service"`
 	Operation string `yaml:"operation"`
@@ -253,6 +270,10 @@ func attachEvidence(data []byte, evidence *ImportEvidence) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// Summary returns a one-line description of the import: source trace and
+// span counts and how many operations' latency fit, fit poorly, or lacked
+// evidence. Meta summary imports, which carry no evidence, return a fixed
+// notice instead.
 func (r Result) Summary() string {
 	if r.Evidence == nil {
 		return "Import assessment unavailable for summary-only input.\n"
@@ -264,6 +285,8 @@ func (r Result) Summary() string {
 	return fmt.Sprintf("Imported %d traces (%d spans): latency fit %d, poor fit %d, insufficient evidence %d. Evidence describes the original import.\n", r.Evidence.SourceTraceCount, r.Evidence.SourceSpanCount, counts[statusFit], counts[statusPoorFit], counts[statusInsufficient])
 }
 
+// MarkdownReport renders the import evidence as a Markdown report with one
+// table row per operation, as written by motel import --report.
 func (r Result) MarkdownReport() string {
 	var b strings.Builder
 	b.WriteString("# Trace import report\n\n" + r.Summary())
