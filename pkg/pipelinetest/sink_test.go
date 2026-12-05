@@ -33,7 +33,7 @@ func TestSink_CapturesExportedSpans(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 
-	resp, err := http.Post(sink.URL()+"/v1/traces", "application/x-protobuf", bytes.NewReader(body))
+	resp, err := postProtobuf(t, sink.URL()+"/v1/traces", body)
 	if err != nil {
 		t.Fatalf("post: %v", err)
 	}
@@ -78,7 +78,7 @@ func postSpans(t *testing.T, sink *Sink, count int) {
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	resp, err := http.Post(sink.URL()+"/v1/traces", "application/x-protobuf", bytes.NewReader(body))
+	resp, err := postProtobuf(t, sink.URL()+"/v1/traces", body)
 	if err != nil {
 		t.Fatalf("post: %v", err)
 	}
@@ -137,4 +137,14 @@ func TestSink_WaitSettled(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > time.Second+500*time.Millisecond {
 		t.Fatalf("WaitSettled did not respect max: took %v", elapsed)
 	}
+}
+
+func postProtobuf(t *testing.T, url string, body []byte) (*http.Response, error) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-protobuf")
+	return http.DefaultClient.Do(req)
 }

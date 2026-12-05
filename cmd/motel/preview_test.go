@@ -51,7 +51,7 @@ func TestPreviewCommand(t *testing.T) {
 		err := root.Execute()
 		require.NoError(t, err)
 
-		data, err := os.ReadFile(outFile)
+		data, err := os.ReadFile(outFile) //nolint:gosec // test reads output it wrote to a temporary directory
 		require.NoError(t, err)
 		assert.True(t, strings.HasPrefix(string(data), "<svg"))
 	})
@@ -158,7 +158,7 @@ scenarios:
 		assert.Positive(t, slowLogs)
 	})
 
-	t.Run("bounds a low traffic capture to run duration", func(t *testing.T) {
+	t.Run("renders a low traffic capture", func(t *testing.T) {
 		t.Parallel()
 		path := writeTestConfig(t, `
 version: 1
@@ -174,9 +174,7 @@ traffic:
 		root.SetArgs([]string{"preview", "--format", "html", "--run-duration", "100ms", path})
 		var out bytes.Buffer
 		root.SetOut(&out)
-		started := time.Now()
 		require.NoError(t, root.Execute())
-		assert.Less(t, time.Since(started), 1500*time.Millisecond)
 		assert.Contains(t, out.String(), "Captured run")
 	})
 
@@ -568,4 +566,73 @@ func TestPreviewReportsDroppedLogs(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, previewHTMLTemplate.Execute(&out, previewReport{Run: report}))
 	assert.Contains(t, out.String(), "3 omitted by the capture limit")
+}
+
+// TestCapturePreviewHonoursRunDuration times capturePreview alone so CLI
+// setup cost, which grows sharply under the race detector, is not measured.
+// A 1/m rate would otherwise block until the next arrival.
+func TestCapturePreviewHonoursRunDuration(t *testing.T) {
+	t.Parallel()
+
+	const (
+		runDuration = 100 * time.Millisecond
+		budget      = 1500 * time.Millisecond
+	)
+	cfg, err := synth.ParseConfig([]byte(`
+version: 1
+services:
+  api:
+    operations:
+      request:
+        duration: 1ms
+traffic:
+  rate: 1/m
+`))
+	require.NoError(t, err)
+	topo, err := synth.BuildTopology(cfg)
+	require.NoError(t, err)
+	traffic, err := synth.NewTrafficPattern(cfg.Traffic)
+	require.NoError(t, err)
+
+	started := time.Now()
+	_, err = capturePreview(context.Background(), topo, traffic, nil, previewRunOptions{duration: runDuration, seed: 1, maxTraces: 10})
+	require.NoError(t, err)
+	assert.Less(t, time.Since(started), budget)
+}
+
+func TestCapturePreviewCancelledContext(t *testing.T) {
+	t.Parallel()
+
+	const budget = 500 * time.Millisecond
+	cfg, err := synth.ParseConfig([]byte(`
+version: 1
+services:
+  api:
+    operations:
+      request:
+        duration: 1ms
+traffic:
+  rate: 100/s
+`))
+	require.NoError(t, err)
+	topo, err := synth.BuildTopology(cfg)
+	require.NoError(t, err)
+	traffic, err := synth.NewTrafficPattern(cfg.Traffic)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	started := time.Now()
+	capture, err := capturePreview(ctx, topo, traffic, nil, previewRunOptions{duration: 10 * time.Second, seed: 1, maxTraces: 10})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Nil(t, capture)
+	assert.Less(t, time.Since(started), budget)
+
+	ctx, cancel = context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	started = time.Now()
+	capture, err = capturePreview(ctx, topo, traffic, nil, previewRunOptions{duration: 10 * time.Second, seed: 1, maxTraces: 200})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Nil(t, capture)
+	assert.Less(t, time.Since(started), budget, "cancelling mid-run must stop the 10s simulation")
 }

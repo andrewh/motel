@@ -89,7 +89,7 @@ func main() {
 			return nil
 		}
 
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) //nolint:gosec // walks a user-supplied input directory
 		if err != nil {
 			return err
 		}
@@ -288,10 +288,10 @@ func durationForLabel(label string) string {
 }
 
 func writeFile(path string, content string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // generated topologies are shared, readable output
 		return err
 	}
-	return os.WriteFile(path, []byte(content), 0o644)
+	return os.WriteFile(path, []byte(content), 0o644) //nolint:gosec // generated topologies are shared, readable output
 }
 
 func fatal(err error) {
