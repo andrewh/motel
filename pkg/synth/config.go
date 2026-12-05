@@ -4,6 +4,7 @@ package synth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -405,18 +406,17 @@ func readSource(ctx context.Context, source string) ([]byte, error) {
 // producing messages like: Get "http://...": dial tcp [::1]:1: connect: connection refused.
 // This unwraps to the innermost message (e.g. "connection refused").
 func unwrapHTTPError(err error) error {
-	ue, ok := err.(*url.Error) //nolint:errorlint // deliberate type switch through layers
+	ue, ok := errors.AsType[*url.Error](err)
 	if !ok {
 		return err
 	}
 	if ue.Timeout() {
 		return fmt.Errorf("timed out after 10s")
 	}
-	err = ue.Err
-	if oe, ok := err.(*net.OpError); ok { //nolint:errorlint // deliberate type switch through layers
-		err = oe.Err
+	if oe, ok := errors.AsType[*net.OpError](ue.Err); ok {
+		return oe.Err
 	}
-	return err
+	return ue.Err
 }
 
 // ParseConfig parses YAML topology data and normalizes it into a Config.

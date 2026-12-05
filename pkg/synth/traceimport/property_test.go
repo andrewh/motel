@@ -5,6 +5,7 @@ package traceimport
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -192,7 +193,7 @@ func TestProperty_Stats_CountsMatchSpans(t *testing.T) {
 		var walk func(n *SpanNode, path []string)
 		walk = func(n *SpanNode, path []string) {
 			self := ref(n)
-			if !containsString(path, self) {
+			if !slices.Contains(path, self) {
 				expectedCount++
 			}
 			childPath := append(append([]string{}, path...), self)
@@ -290,12 +291,12 @@ func TestProperty_Stats_CallCountsMatchChildren(t *testing.T) {
 		var walk func(n *SpanNode, path []string, owner *SpanNode)
 		walk = func(n *SpanNode, path []string, owner *SpanNode) {
 			self := ref(n)
-			if !containsString(path, self) {
+			if !slices.Contains(path, self) {
 				owner = n // n is a genuine invocation; it owns its real calls
 			}
 			for _, child := range n.Children {
 				cref := ref(child)
-				if cref == self || containsString(path, cref) {
+				if cref == self || slices.Contains(path, cref) {
 					continue // continuation of n or an ancestor: not a call edge
 				}
 				if perNode[owner] == nil {

@@ -1,12 +1,10 @@
 package traceimport
 
-import "sort"
+import (
+	"maps"
+	"slices"
+)
 
 func sortedStringKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
+	return slices.Sorted(maps.Keys(m))
 }

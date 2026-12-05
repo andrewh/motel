@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/andrewh/motel/pkg/synth"
@@ -151,7 +151,7 @@ func computeWindow(trees []*TraceTree) float64 {
 	if len(rootTimes) < 2 {
 		return 0
 	}
-	sort.Slice(rootTimes, func(i, j int) bool { return rootTimes[i].Before(rootTimes[j]) })
+	slices.SortFunc(rootTimes, time.Time.Compare)
 	window := rootTimes[len(rootTimes)-1].Sub(rootTimes[0])
 	return window.Seconds()
 }
