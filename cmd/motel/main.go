@@ -145,6 +145,8 @@ func runCmd() *cobra.Command {
 				seed:             seed,
 				verbatim:         verbatim,
 				preserveIDs:      preserveIDs,
+				stdoutWriter:     newLockedWriter(cmd.OutOrStdout()),
+				stderrWriter:     newLockedWriter(cmd.ErrOrStderr()),
 			})
 		},
 	}
@@ -256,6 +258,8 @@ func emitCmd() *cobra.Command {
 				insecureSet:   cmd.Flags().Changed("insecure"),
 				exportTimeout: exportTimeout,
 				timeoutSet:    cmd.Flags().Changed("timeout"),
+				stdoutWriter:  newLockedWriter(cmd.OutOrStdout()),
+				stderrWriter:  newLockedWriter(cmd.ErrOrStderr()),
 			}
 
 			if err := validateProtocol(opts.protocol); err != nil {
@@ -368,6 +372,8 @@ func doctorCmd() *cobra.Command {
 				insecureSet:   cmd.Flags().Changed("insecure"),
 				exportTimeout: exportTimeout,
 				timeoutSet:    cmd.Flags().Changed("timeout"),
+				stdoutWriter:  newLockedWriter(cmd.OutOrStdout()),
+				stderrWriter:  newLockedWriter(cmd.ErrOrStderr()),
 			}
 			return runDoctor(cmd.Context(), cmd.OutOrStdout(), opts)
 		},
@@ -419,7 +425,7 @@ func runDoctor(ctx context.Context, out io.Writer, opts runOptions) error {
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
-		shutdownAll(shutdownCtx, []*sdktrace.TracerProvider{tp}, "tracer provider")
+		shutdownAll(shutdownCtx, []*sdktrace.TracerProvider{tp}, "tracer provider", opts.errOut())
 	}()
 
 	_, span := tp.Tracer("motel-doctor").Start(ctx, "motel.doctor.canary")
@@ -625,6 +631,43 @@ type runOptions struct {
 	seed             uint64
 	verbatim         bool
 	preserveIDs      bool
+	stdoutWriter     io.Writer
+	stderrWriter     io.Writer
+}
+
+// lockedWriter serialises writes so that exporters and shutdown goroutines
+// writing concurrently cannot interleave within a single Write or race on a
+// writer that is not safe for concurrent use.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func newLockedWriter(w io.Writer) *lockedWriter {
+	return &lockedWriter{w: w}
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+// out returns the writer for --stdout signal output, defaulting to os.Stdout.
+func (o runOptions) out() io.Writer {
+	if o.stdoutWriter != nil {
+		return o.stdoutWriter
+	}
+	return os.Stdout
+}
+
+// errOut returns the writer for diagnostics and statistics, defaulting to
+// os.Stderr.
+func (o runOptions) errOut() io.Writer {
+	if o.stderrWriter != nil {
+		return o.stderrWriter
+	}
+	return os.Stderr
 }
 
 type otlpConfig struct {
@@ -907,16 +950,16 @@ func runGenerate(ctx context.Context, configPath string, opts runOptions) error 
 			ReadHeaderTimeout: pprofReadHeaderTimeout,
 		}
 		go func() {
-			fmt.Fprintf(os.Stderr, "pprof server listening on %s\n", pprofListener.Addr())
+			fmt.Fprintf(opts.errOut(), "pprof server listening on %s\n", pprofListener.Addr())
 			if err := pprofServer.Serve(pprofListener); err != nil && err != http.ErrServerClosed { //nolint:gosec // pprof server is opt-in via flag
-				fmt.Fprintf(os.Stderr, "pprof server error: %v\n", err)
+				fmt.Fprintf(opts.errOut(), "pprof server error: %v\n", err)
 			}
 		}()
 		defer func() {
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 			defer cancel()
 			if err := pprofServer.Shutdown(shutdownCtx); err != nil {
-				fmt.Fprintf(os.Stderr, "pprof server shutdown error: %v\n", err)
+				fmt.Fprintf(opts.errOut(), "pprof server shutdown error: %v\n", err)
 			}
 		}()
 	}
@@ -1002,7 +1045,7 @@ func runGenerate(ctx context.Context, configPath string, opts runOptions) error 
 
 	if enabledSignals["metrics"] {
 		if !topoHasMetrics(topo) {
-			fmt.Fprintln(os.Stderr, "warning: --signals includes metrics but the topology defines no metric instruments; no metric data will be emitted. Add a metrics: section to at least one service or operation.")
+			fmt.Fprintln(opts.errOut(), "warning: --signals includes metrics but the topology defines no metric instruments; no metric data will be emitted. Add a metrics: section to at least one service or operation.")
 		}
 		meters, shutdownMetrics, mErr := createMetricProviders(ctx, opts, serviceResources)
 		if mErr != nil {
@@ -1059,7 +1102,7 @@ func runGenerate(ctx context.Context, configPath string, opts runOptions) error 
 		return err
 	}
 
-	return json.NewEncoder(os.Stderr).Encode(stats)
+	return json.NewEncoder(opts.errOut()).Encode(stats)
 }
 
 // runReplay re-emits a recorded trace sidecar referenced by a replay-mode
@@ -1142,7 +1185,7 @@ func runReplay(ctx context.Context, configPath string, cfg *synth.Config, opts r
 		return err
 	}
 
-	return json.NewEncoder(os.Stderr).Encode(stats)
+	return json.NewEncoder(opts.errOut()).Encode(stats)
 }
 
 func tracerSource(topo *synth.Topology, providers map[string]*sdktrace.TracerProvider) (synth.TracerSource, error) {
@@ -1219,14 +1262,14 @@ func createTraceProviders(ctx context.Context, opts runOptions, enabled bool, re
 	shutdown := func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
-		shutdownAll(shutdownCtx, slices.Collect(maps.Values(providers)), "tracer provider")
+		shutdownAll(shutdownCtx, slices.Collect(maps.Values(providers)), "tracer provider", opts.errOut())
 	}
 	return providers, shutdown, nil
 }
 
 func createTraceExporter(ctx context.Context, opts runOptions) (sdktrace.SpanExporter, error) {
 	if opts.stdout {
-		return stdouttrace.New(stdouttrace.WithWriter(os.Stdout))
+		return stdouttrace.New(stdouttrace.WithWriter(opts.out()))
 	}
 	cfg, err := resolveOTLPConfig(opts, "traces")
 	if err != nil {
@@ -1314,9 +1357,9 @@ func createMetricProviders(ctx context.Context, opts runOptions, resources map[s
 	shutdown := func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
-		shutdownAll(shutdownCtx, providers, "meter provider")
+		shutdownAll(shutdownCtx, providers, "meter provider", opts.errOut())
 		if err := exporter.Shutdown(shutdownCtx); err != nil {
-			fmt.Fprintf(os.Stderr, "error shutting down metric exporter: %v\n", err)
+			fmt.Fprintf(opts.errOut(), "error shutting down metric exporter: %v\n", err)
 		}
 	}
 	return meters, shutdown, nil
@@ -1324,7 +1367,7 @@ func createMetricProviders(ctx context.Context, opts runOptions, resources map[s
 
 func createMetricExporter(ctx context.Context, opts runOptions) (sdkmetric.Exporter, error) {
 	if opts.stdout {
-		return stdoutmetric.New(stdoutmetric.WithWriter(os.Stdout))
+		return stdoutmetric.New(stdoutmetric.WithWriter(opts.out()))
 	}
 	cfg, err := resolveOTLPConfig(opts, "metrics")
 	if err != nil {
@@ -1408,14 +1451,14 @@ func createLogProviders(ctx context.Context, opts runOptions, resources map[stri
 	shutdown := func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
-		shutdownAll(shutdownCtx, providers, "logger provider")
+		shutdownAll(shutdownCtx, providers, "logger provider", opts.errOut())
 	}
 	return loggers, shutdown, nil
 }
 
 func createLogExporter(ctx context.Context, opts runOptions) (sdklog.Exporter, error) {
 	if opts.stdout {
-		return stdoutlog.New(stdoutlog.WithWriter(os.Stdout))
+		return stdoutlog.New(stdoutlog.WithWriter(opts.out()))
 	}
 	cfg, err := resolveOTLPConfig(opts, "logs")
 	if err != nil {
@@ -1475,13 +1518,17 @@ type shutdownable interface {
 }
 
 // shutdownAll shuts down all items concurrently within the given context.
-// Errors are logged to stderr individually; a slow item does not block others.
-func shutdownAll[S shutdownable](ctx context.Context, items []S, label string) {
+// Errors are written to errOut individually, one at a time; a slow item does
+// not block others.
+func shutdownAll[S shutdownable](ctx context.Context, items []S, label string, errOut io.Writer) {
 	var wg sync.WaitGroup
+	var errMu sync.Mutex
 	for _, item := range items {
 		wg.Go(func() {
 			if err := item.Shutdown(ctx); err != nil {
-				fmt.Fprintf(os.Stderr, "error shutting down %s: %v\n", label, err)
+				errMu.Lock()
+				fmt.Fprintf(errOut, "error shutting down %s: %v\n", label, err)
+				errMu.Unlock()
 			}
 		})
 	}
