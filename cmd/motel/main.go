@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -479,6 +478,20 @@ func validateCmd() *cobra.Command {
 			}
 			if err := synth.ValidateConfig(cfg); err != nil {
 				return err
+			}
+			if cfg.Mode == synth.ModeReplay {
+				_, info, err := scanReplayRecording(args[0], cfg)
+				if err != nil {
+					return err
+				}
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Configuration valid (replay): %d %s, %d %s across %d %s\n\n"+
+					"To replay the recording:\n"+
+					"  motel run --stdout %s\n",
+					info.Traces, plural(info.Traces, "trace", "traces"),
+					info.Spans, plural(info.Spans, "span", "spans"),
+					len(info.Services), plural(len(info.Services), "service", "services"),
+					args[0])
+				return nil
 			}
 			reg, err := loadRegistry(semconvDir)
 			if err != nil {
@@ -1083,6 +1096,31 @@ func runGenerate(ctx context.Context, configPath string, opts runOptions) error 
 	return json.NewEncoder(os.Stderr).Encode(stats)
 }
 
+// plural returns singular when n is 1 and pluralForm otherwise.
+func plural(n int, singular, pluralForm string) string {
+	if n == 1 {
+		return singular
+	}
+	return pluralForm
+}
+
+// scanReplayRecording resolves a replay topology's recording path and scans
+// it, failing when the recording cannot be read or contains no spans.
+func scanReplayRecording(configPath string, cfg *synth.Config) (string, synth.RecordingInfo, error) {
+	recordingPath, err := synth.ResolveRecordingPath(configPath, cfg.Recording)
+	if err != nil {
+		return "", synth.RecordingInfo{}, err
+	}
+	info, err := synth.ScanRecording(recordingPath)
+	if err != nil {
+		return "", synth.RecordingInfo{}, err
+	}
+	if info.Spans == 0 {
+		return "", synth.RecordingInfo{}, fmt.Errorf("recording %q contains no spans", recordingPath)
+	}
+	return recordingPath, info, nil
+}
+
 // runReplay re-emits a recorded trace sidecar referenced by a replay-mode
 // config. It discovers services from the recording, builds trace providers for
 // them, and streams the recording through the emission pipeline.
@@ -1098,20 +1136,9 @@ func runReplay(ctx context.Context, configPath string, cfg *synth.Config, opts r
 		return err
 	}
 
-	// Resolve the recording path relative to the config file when relative.
-	recordingPath := cfg.Recording
-	if !filepath.IsAbs(recordingPath) {
-		if dir := filepath.Dir(configPath); dir != "" && dir != "." {
-			recordingPath = filepath.Join(dir, recordingPath)
-		}
-	}
-
-	info, err := synth.ScanRecording(recordingPath)
+	recordingPath, info, err := scanReplayRecording(configPath, cfg)
 	if err != nil {
 		return err
-	}
-	if len(info.Services) == 0 {
-		return fmt.Errorf("recording %q contains no spans", recordingPath)
 	}
 
 	if !opts.stdout {

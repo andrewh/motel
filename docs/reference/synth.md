@@ -29,6 +29,8 @@ motel validate <topology.yaml | URL> [flags]
 
 Prints a summary on success (e.g. `Configuration valid: 5 services, 2 root operations`) or a precise error on failure including the service name, operation name, and field.
 
+For a `mode: replay` topology, validate also reads the `recording:` file and fails if it is missing, malformed, or contains no spans. On success it prints a replay summary (e.g. `Configuration valid (replay): 100 traces, 200 spans across 2 services`). A relative `recording:` path resolves against the topology file's directory. A topology loaded from a URL must use an absolute recording path.
+
 When a metric name matches a known OpenTelemetry semantic convention metric, validate also checks the instrument type and unit against the convention. Mismatches are reported as warnings on stderr, not errors — users may intentionally deviate, and custom metric names are never warned about:
 
 ```

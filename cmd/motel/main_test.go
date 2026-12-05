@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1854,4 +1856,86 @@ func TestImportReport(t *testing.T) {
 	cfg, err := synth.ParseConfig(out.Bytes())
 	require.NoError(t, err)
 	require.NotNil(t, cfg.Import)
+}
+
+const replayTopology = "version: 1\nmode: replay\nrecording: rec.jsonl\n"
+
+const replayRecording = `{"trace_id":"t1","spans":[` +
+	`{"span_id":"a","service":"api","operation":"GET /x","start":"2024-01-01T00:00:00Z","end":"2024-01-01T00:00:00.1Z"},` +
+	`{"span_id":"b","parent_id":"a","service":"db","operation":"query","start":"2024-01-01T00:00:00.01Z","end":"2024-01-01T00:00:00.06Z"}]}
+{"trace_id":"t2","spans":[` +
+	`{"span_id":"c","service":"api","operation":"GET /x","start":"2024-01-01T00:00:01Z","end":"2024-01-01T00:00:01.1Z"}]}
+`
+
+func writeReplayFixture(t *testing.T, recording *string) string {
+	t.Helper()
+	dir := t.TempDir()
+	topoPath := filepath.Join(dir, "replay.yaml")
+	require.NoError(t, os.WriteFile(topoPath, []byte(replayTopology), 0o600))
+	if recording != nil {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "rec.jsonl"), []byte(*recording), 0o600))
+	}
+	return topoPath
+}
+
+func TestValidateReplayTopology(t *testing.T) {
+	t.Parallel()
+
+	t.Run("valid recording", func(t *testing.T) {
+		t.Parallel()
+		rec := replayRecording
+		path := writeReplayFixture(t, &rec)
+		root := rootCmd()
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetArgs([]string{"validate", path})
+		require.NoError(t, root.Execute())
+		assert.Contains(t, out.String(), "Configuration valid (replay): 2 traces, 3 spans across 2 services")
+	})
+
+	t.Run("missing recording", func(t *testing.T) {
+		t.Parallel()
+		path := writeReplayFixture(t, nil)
+		root := rootCmd()
+		root.SetArgs([]string{"validate", path})
+		err := root.Execute()
+		require.Error(t, err)
+		assert.ErrorIs(t, err, os.ErrNotExist)
+		assert.Contains(t, err.Error(), "opening recording")
+	})
+
+	t.Run("empty recording", func(t *testing.T) {
+		t.Parallel()
+		empty := ""
+		path := writeReplayFixture(t, &empty)
+		root := rootCmd()
+		root.SetArgs([]string{"validate", path})
+		err := root.Execute()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "contains no spans")
+	})
+
+	t.Run("malformed recording", func(t *testing.T) {
+		t.Parallel()
+		bad := "not json\n"
+		path := writeReplayFixture(t, &bad)
+		root := rootCmd()
+		root.SetArgs([]string{"validate", path})
+		err := root.Execute()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "reading recording")
+	})
+
+	t.Run("URL topology with relative recording", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(replayTopology))
+		}))
+		t.Cleanup(srv.Close)
+		root := rootCmd()
+		root.SetArgs([]string{"validate", srv.URL + "/replay.yaml"})
+		err := root.Execute()
+		require.Error(t, err)
+		assert.ErrorIs(t, err, synth.ErrRemoteRecording)
+	})
 }
