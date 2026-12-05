@@ -234,7 +234,7 @@ func validateScenarioCycles(sc Scenario, topo *Topology) error {
 	visit = func(ref string) error {
 		switch state[ref] {
 		case visiting:
-			return fmt.Errorf("scenario %q: adding calls would create cycle involving %s", sc.Name, ref)
+			return fmt.Errorf("scenario %q: adding calls would create a cycle involving %s: %w", sc.Name, ref, ErrCycleDetected)
 		case visited:
 			return nil
 		}

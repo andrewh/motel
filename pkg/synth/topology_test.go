@@ -559,3 +559,40 @@ func TestBuildTopologyLogs(t *testing.T) {
 		assert.Contains(t, err.Error(), "invalid delay")
 	})
 }
+
+func TestCycleErrorsWrapErrCycleDetected(t *testing.T) {
+	t.Parallel()
+
+	t.Run("topology", func(t *testing.T) {
+		t.Parallel()
+		cfg := &Config{
+			Services: []ServiceConfig{
+				{Name: "a", Operations: []OperationConfig{{Name: "op", Duration: "1ms", Calls: []CallConfig{{Target: "b.op"}}}}},
+				{Name: "b", Operations: []OperationConfig{{Name: "op", Duration: "1ms", Calls: []CallConfig{{Target: "a.op"}}}}},
+			},
+			Traffic: TrafficConfig{Rate: "1/s"},
+		}
+		_, err := BuildTopology(cfg)
+		require.ErrorIs(t, err, ErrCycleDetected)
+		assert.Contains(t, err.Error(), "cycle detected involving")
+	})
+
+	t.Run("scenario added calls", func(t *testing.T) {
+		t.Parallel()
+		cfg := &Config{
+			Services: []ServiceConfig{
+				{Name: "a", Operations: []OperationConfig{{Name: "op", Duration: "1ms", Calls: []CallConfig{{Target: "b.op"}}}}},
+				{Name: "b", Operations: []OperationConfig{{Name: "op", Duration: "1ms"}}},
+			},
+			Traffic: TrafficConfig{Rate: "1/s"},
+			Scenarios: []ScenarioConfig{{
+				Name: "loop", At: "+0s", Duration: "1s",
+				Override: map[string]OverrideConfig{"b.op": {AddCalls: []CallConfig{{Target: "a.op"}}}},
+			}},
+		}
+		topo, err := BuildTopology(cfg)
+		require.NoError(t, err)
+		_, err = BuildScenarios(cfg.Scenarios, topo)
+		require.ErrorIs(t, err, ErrCycleDetected)
+	})
+}
