@@ -128,9 +128,7 @@ func (e *Engine) planTrace(op, parent *Operation, parentIndex int, startTime tim
 	}
 
 	spanAttrs := make([]attribute.KeyValue, 0, len(op.Service.Attributes)+len(opAttrs))
-	for k, v := range op.Service.Attributes {
-		spanAttrs = append(spanAttrs, attribute.String(k, v))
-	}
+	spanAttrs = appendSortedStringAttrs(spanAttrs, op.Service.Attributes)
 	for _, a := range opAttrs {
 		spanAttrs = append(spanAttrs, typedAttribute(a.Key, a.Gen.Generate(e.Rng)))
 	}
