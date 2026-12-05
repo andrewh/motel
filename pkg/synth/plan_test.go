@@ -45,7 +45,7 @@ func TestPlanTraceBasic(t *testing.T) {
 	var plans []SpanPlan
 	spanCount := 0
 
-	engine.Rng = rand.New(rand.NewPCG(42, 0))
+	engine.Rng = rand.New(rand.NewPCG(42, 0)) //nolint:gosec // deterministic seed for testing
 	endTime, isError := engine.planTrace(rootOp, nil, -1, now, 0, nil, nil, &stats, &plans, &spanCount, DefaultMaxSpansPerTrace, false, false)
 
 	require.Len(t, plans, 2)
@@ -119,7 +119,7 @@ func TestPlanTraceMatchesWalkTrace(t *testing.T) {
 
 	// Run planTrace
 	planEngine, _, _ := newTestEngine(t, cfg)
-	planEngine.Rng = rand.New(rand.NewPCG(seed[0], seed[1]))
+	planEngine.Rng = rand.New(rand.NewPCG(seed[0], seed[1])) //nolint:gosec // deterministic seed for testing
 	var planStats Stats
 	var plans []SpanPlan
 	planSpanCount := 0
@@ -130,7 +130,7 @@ func TestPlanTraceMatchesWalkTrace(t *testing.T) {
 
 	// Run walkTrace with the same seed
 	walkEngine, exporter, tp := newTestEngine(t, cfg)
-	walkEngine.Rng = rand.New(rand.NewPCG(seed[0], seed[1]))
+	walkEngine.Rng = rand.New(rand.NewPCG(seed[0], seed[1])) //nolint:gosec // deterministic seed for testing
 	var walkStats Stats
 	walkSpanCount := 0
 	walkEnd, walkErr := walkEngine.walkTrace(
@@ -278,7 +278,7 @@ func TestPlanTraceSequentialCalls(t *testing.T) {
 
 	// Plan path
 	planEngine, _, _ := newTestEngine(t, cfg)
-	planEngine.Rng = rand.New(rand.NewPCG(seed[0], seed[1]))
+	planEngine.Rng = rand.New(rand.NewPCG(seed[0], seed[1])) //nolint:gosec // deterministic seed for testing
 	var planStats Stats
 	var plans []SpanPlan
 	psc := 0
@@ -287,7 +287,7 @@ func TestPlanTraceSequentialCalls(t *testing.T) {
 
 	// Walk path with same seed
 	walkEngine, exporter, tp := newTestEngine(t, cfg)
-	walkEngine.Rng = rand.New(rand.NewPCG(seed[0], seed[1]))
+	walkEngine.Rng = rand.New(rand.NewPCG(seed[0], seed[1])) //nolint:gosec // deterministic seed for testing
 	var walkStats Stats
 	wsc := 0
 	walkEngine.walkTrace(context.Background(), walkEngine.Topology.Roots[0], nil, now, 0, nil, nil,
@@ -347,7 +347,7 @@ func TestPlanTraceRetries(t *testing.T) {
 
 	// Plan
 	planEngine, _, _ := newTestEngine(t, cfg)
-	planEngine.Rng = rand.New(rand.NewPCG(seed[0], seed[1]))
+	planEngine.Rng = rand.New(rand.NewPCG(seed[0], seed[1])) //nolint:gosec // deterministic seed for testing
 	var planStats Stats
 	var plans []SpanPlan
 	psc := 0
@@ -356,7 +356,7 @@ func TestPlanTraceRetries(t *testing.T) {
 
 	// Walk
 	walkEngine, exporter, tp := newTestEngine(t, cfg)
-	walkEngine.Rng = rand.New(rand.NewPCG(seed[0], seed[1]))
+	walkEngine.Rng = rand.New(rand.NewPCG(seed[0], seed[1])) //nolint:gosec // deterministic seed for testing
 	var walkStats Stats
 	wsc := 0
 	walkEngine.walkTrace(context.Background(), walkEngine.Topology.Roots[0], nil, now, 0, nil, nil,
@@ -598,7 +598,7 @@ func TestTraceModesEventsAndLinks(t *testing.T) {
 			plan, planExporter, planTP := newTestEngine(t, cfg)
 			sc := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{1}})
 			for _, engine := range []*Engine{walk, plan} {
-				engine.Rng = rand.New(rand.NewPCG(99, 7))
+				engine.Rng = rand.New(rand.NewPCG(99, 7)) //nolint:gosec // deterministic seed for testing
 				if availability != "no registry" {
 					engine.linkRegistry = newSpanContextRegistry(engine.Topology)
 				}

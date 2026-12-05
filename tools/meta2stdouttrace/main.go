@@ -310,7 +310,7 @@ func parseChildrenSet(value string) ([]string, error) {
 }
 
 func invocationEvents(row parentRow, index int, start time.Time) []stdouttraceEvent {
-	traceOrdinal := uint64(index) + 1
+	traceOrdinal := uint64(index) + 1 //nolint:gosec // index is a non-negative row position
 	traceID := fmt.Sprintf("%032x", traceOrdinal)
 	rootSpanID := spanID(traceOrdinal, rootSpanOrdinal)
 	rootService := serviceName(row.parentName)

@@ -377,14 +377,14 @@ func readSource(ctx context.Context, source string) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("fetching %s: %w", source, err)
 		}
-		resp, err := client.Do(req) //nolint:gosec // user-supplied URL is expected
+		resp, err := client.Do(req)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, fmt.Errorf("fetching %s: %w", source, ctxErr)
 			}
 			return nil, fmt.Errorf("fetching %s: %w", source, unwrapHTTPError(err))
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return nil, fmt.Errorf("fetching %s: HTTP %d", source, resp.StatusCode)
 		}

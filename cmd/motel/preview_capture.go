@@ -285,7 +285,7 @@ func capturePreview(ctx context.Context, topo *synth.Topology, traffic synth.Tra
 		return nil, fmt.Errorf("creating preview tracers: %w", err)
 	}
 
-	metricObserver, err := synth.NewMetricObserver(meters, topo, rand.New(rand.NewPCG(opts.seed^0xa0761d6478bd642f, opts.seed^0xe7037ed1a0b428db)))
+	metricObserver, err := synth.NewMetricObserver(meters, topo, rand.New(rand.NewPCG(opts.seed^0xa0761d6478bd642f, opts.seed^0xe7037ed1a0b428db))) //nolint:gosec // seeded synthetic data, not security-sensitive
 	if err != nil {
 		return nil, fmt.Errorf("creating preview metric observer: %w", err)
 	}
@@ -295,7 +295,7 @@ func capturePreview(ctx context.Context, topo *synth.Topology, traffic synth.Tra
 			stopMetrics()
 		}
 	}()
-	logObserver, err := synth.NewLogObserver(loggers, topo, opts.slowThreshold, rand.New(rand.NewPCG(opts.seed^0x8ebc6af09c88c6e3, opts.seed^0x589965cc75374cc3)))
+	logObserver, err := synth.NewLogObserver(loggers, topo, opts.slowThreshold, rand.New(rand.NewPCG(opts.seed^0x8ebc6af09c88c6e3, opts.seed^0x589965cc75374cc3))) //nolint:gosec // seeded synthetic data, not security-sensitive
 	if err != nil {
 		return nil, fmt.Errorf("creating preview log observer: %w", err)
 	}
@@ -304,7 +304,7 @@ func capturePreview(ctx context.Context, topo *synth.Topology, traffic synth.Tra
 		Traffic:          traffic,
 		Scenarios:        scenarios,
 		Tracers:          tracers,
-		Rng:              rand.New(rand.NewPCG(opts.seed, opts.seed^0x9e3779b97f4a7c15)),
+		Rng:              rand.New(rand.NewPCG(opts.seed, opts.seed^0x9e3779b97f4a7c15)), //nolint:gosec // seeded synthetic data, not security-sensitive
 		Duration:         opts.duration,
 		Observers:        []synth.SpanObserver{metricObserver, logObserver},
 		MaxSpansPerTrace: synth.DefaultMaxSpansPerTrace,

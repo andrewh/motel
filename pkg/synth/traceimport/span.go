@@ -657,11 +657,12 @@ func (ss *otlpScopeSpans) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
-	if wire.Scope != nil {
+	switch {
+	case wire.Scope != nil:
 		ss.Scope = *wire.Scope
-	} else if wire.InstrumentationLibrary != nil {
+	case wire.InstrumentationLibrary != nil:
 		ss.Scope = *wire.InstrumentationLibrary
-	} else {
+	default:
 		ss.Scope = otlpScope{}
 	}
 	ss.Spans = wire.Spans

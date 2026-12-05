@@ -368,7 +368,7 @@ func TestSemconvFlag(t *testing.T) {
 		t.Parallel()
 		semconvDir := t.TempDir()
 		myappDir := filepath.Join(semconvDir, "myapp")
-		require.NoError(t, os.MkdirAll(myappDir, 0o755))
+		require.NoError(t, os.MkdirAll(myappDir, 0o750))
 		require.NoError(t, os.WriteFile(filepath.Join(myappDir, "registry.yaml"), []byte(`
 groups:
   - id: registry.myapp
@@ -407,7 +407,7 @@ traffic:
 		t.Parallel()
 		semconvDir := t.TempDir()
 		myappDir := filepath.Join(semconvDir, "myapp")
-		require.NoError(t, os.MkdirAll(myappDir, 0o755))
+		require.NoError(t, os.MkdirAll(myappDir, 0o750))
 		require.NoError(t, os.WriteFile(filepath.Join(myappDir, "registry.yaml"), []byte(`
 groups:
   - id: registry.myapp
@@ -495,7 +495,7 @@ func TestCheckEndpoint(t *testing.T) {
 
 	t.Run("reachable endpoint succeeds", func(t *testing.T) {
 		t.Parallel()
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		defer ln.Close() //nolint:errcheck // best-effort close in test
 
@@ -505,7 +505,7 @@ func TestCheckEndpoint(t *testing.T) {
 
 	t.Run("reachable URL endpoint succeeds", func(t *testing.T) {
 		t.Parallel()
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		defer ln.Close() //nolint:errcheck // best-effort close in test
 
@@ -653,7 +653,7 @@ func TestDoctorCommandRedactsHeaders(t *testing.T) {
 func TestDoctorCommandReportsCanaryExportFailure(t *testing.T) {
 	// A listener that accepts TCP connections but immediately closes them passes
 	// the TCP reachability check yet fails the OTLP canary export.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer ln.Close() //nolint:errcheck // best-effort close in test
 	go func() {
@@ -1765,7 +1765,7 @@ func TestImportReport(t *testing.T) {
 	require.NoError(t, root.Execute())
 	require.Contains(t, diagnostics.String(), "insufficient evidence")
 	require.NotContains(t, out.String(), "# Trace import report")
-	data, err := os.ReadFile(report)
+	data, err := os.ReadFile(report) //nolint:gosec // test reads a report it wrote to a temporary directory
 	require.NoError(t, err)
 	require.Contains(t, string(data), "# Trace import report")
 	require.Contains(t, string(data), "insufficient_evidence")

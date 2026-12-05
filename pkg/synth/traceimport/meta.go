@@ -64,7 +64,7 @@ func importMetaSummary(r io.Reader, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	defer closeReader()
+	defer func() { _ = closeReader() }()
 
 	csvReader := csv.NewReader(reader)
 	header, err := csvReader.Read()

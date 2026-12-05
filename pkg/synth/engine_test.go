@@ -3171,7 +3171,7 @@ func TestSeededRunsFullyDeterministic(t *testing.T) {
 
 	runOnce := func() []spanSnapshot {
 		engine, _, tp := newTestEngine(t, cfg)
-		engine.Rng = rand.New(rand.NewPCG(99, 1))
+		engine.Rng = rand.New(rand.NewPCG(99, 1)) //nolint:gosec // deterministic seed for testing
 		obs := &recordingObserver{}
 		engine.Observers = []SpanObserver{obs}
 
