@@ -158,7 +158,7 @@ scenarios:
 		assert.Positive(t, slowLogs)
 	})
 
-	t.Run("bounds a low traffic capture to run duration", func(t *testing.T) {
+	t.Run("renders a low traffic capture", func(t *testing.T) {
 		t.Parallel()
 		path := writeTestConfig(t, `
 version: 1
@@ -174,9 +174,7 @@ traffic:
 		root.SetArgs([]string{"preview", "--format", "html", "--run-duration", "100ms", path})
 		var out bytes.Buffer
 		root.SetOut(&out)
-		started := time.Now()
 		require.NoError(t, root.Execute())
-		assert.Less(t, time.Since(started), 1500*time.Millisecond)
 		assert.Contains(t, out.String(), "Captured run")
 	})
 
@@ -568,4 +566,36 @@ func TestPreviewReportsDroppedLogs(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, previewHTMLTemplate.Execute(&out, previewReport{Run: report}))
 	assert.Contains(t, out.String(), "3 omitted by the capture limit")
+}
+
+// TestCapturePreviewHonoursRunDuration times capturePreview alone so CLI
+// setup cost, which grows sharply under the race detector, is not measured.
+// A 1/m rate would otherwise block until the next arrival.
+func TestCapturePreviewHonoursRunDuration(t *testing.T) {
+	t.Parallel()
+
+	const (
+		runDuration = 100 * time.Millisecond
+		budget      = 1500 * time.Millisecond
+	)
+	cfg, err := synth.ParseConfig([]byte(`
+version: 1
+services:
+  api:
+    operations:
+      request:
+        duration: 1ms
+traffic:
+  rate: 1/m
+`))
+	require.NoError(t, err)
+	topo, err := synth.BuildTopology(cfg)
+	require.NoError(t, err)
+	traffic, err := synth.NewTrafficPattern(cfg.Traffic)
+	require.NoError(t, err)
+
+	started := time.Now()
+	_, err = capturePreview(topo, traffic, nil, previewRunOptions{duration: runDuration, seed: 1, maxTraces: 10})
+	require.NoError(t, err)
+	assert.Less(t, time.Since(started), budget)
 }
