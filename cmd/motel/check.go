@@ -62,13 +62,13 @@ func checkCmd() *cobra.Command {
 
 				flags := cmd.Flags()
 				if flags.Changed("max-depth") {
-					assertions.Checks.MaxDepth = checkLimitPtr(maxDepth)
+					assertions.Checks.MaxDepth = new(maxDepth)
 				}
 				if flags.Changed("max-fan-out") {
-					assertions.Checks.MaxFanOut = checkLimitPtr(maxFanOut)
+					assertions.Checks.MaxFanOut = new(maxFanOut)
 				}
 				if flags.Changed("max-spans") {
-					assertions.Checks.MaxSpans = checkLimitPtr(maxSpans)
+					assertions.Checks.MaxSpans = new(maxSpans)
 				}
 			}
 
@@ -168,5 +168,3 @@ func checkCmd() *cobra.Command {
 
 	return cmd
 }
-
-func checkLimitPtr(v int) *int { return &v }

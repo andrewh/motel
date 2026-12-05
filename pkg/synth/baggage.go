@@ -9,7 +9,8 @@
 package synth
 
 import (
-	"sort"
+	"maps"
+	"slices"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
@@ -90,10 +91,5 @@ func baggageToMap(bag baggage.Baggage) map[string]string {
 
 // sortedKeys returns the keys of m in ascending order.
 func sortedKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
+	return slices.Sorted(maps.Keys(m))
 }

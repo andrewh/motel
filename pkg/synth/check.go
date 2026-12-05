@@ -411,9 +411,6 @@ func measureTrace(spans []tracetest.SpanStub) (depth, fanOut int) {
 	return depth, fanOut
 }
 
-// intPtr returns a pointer to v.
-func intPtr(v int) *int { return &v }
-
 // ScenarioSet is a distinct combination of scenarios that are active together
 // at some point in the simulation timeline. The zero value is the baseline
 // (no scenarios active).
@@ -611,7 +608,7 @@ func Check(topo *Topology, opts CheckOptions) []CheckResult {
 		Scenarios:  depthEval.names,
 	}
 	if opts.Samples > 0 {
-		depthResult.Sampled = intPtr(depthEval.sampled.MaxDepth)
+		depthResult.Sampled = new(depthEval.sampled.MaxDepth)
 		dd := summarise(depthEval.sampled.Distribution.Depths)
 		depthResult.Distribution = &dd
 	}
@@ -627,7 +624,7 @@ func Check(topo *Topology, opts CheckOptions) []CheckResult {
 		Scenarios:  fanOutEval.names,
 	}
 	if opts.Samples > 0 {
-		fanOutResult.Sampled = intPtr(fanOutEval.sampled.MaxFanOut)
+		fanOutResult.Sampled = new(fanOutEval.sampled.MaxFanOut)
 		fd := summarise(fanOutEval.sampled.Distribution.FanOuts)
 		fanOutResult.Distribution = &fd
 	}
@@ -642,7 +639,7 @@ func Check(topo *Topology, opts CheckOptions) []CheckResult {
 		Scenarios:  spansEval.names,
 	}
 	if opts.Samples > 0 {
-		spansResult.Sampled = intPtr(spansEval.sampled.MaxSpans)
+		spansResult.Sampled = new(spansEval.sampled.MaxSpans)
 		sd := summarise(spansEval.sampled.Distribution.Spans)
 		spansResult.Distribution = &sd
 	}

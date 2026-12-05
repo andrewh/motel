@@ -4,6 +4,7 @@ package synth
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -121,6 +122,10 @@ type Call struct {
 // DomainResolver maps a domain identifier to attribute generators.
 // Returns nil if the domain is not recognised.
 type DomainResolver func(domain string) map[string]AttributeGenerator
+
+// ErrCycleDetected is returned when the call graph, or a scenario's added
+// calls, would contain a cycle.
+var ErrCycleDetected = errors.New("cycle detected")
 
 // BuildTopology resolves a validated Config into a traversable Topology graph.
 // cfg must have passed ValidateConfig first. Duration strings in backpressure
@@ -521,7 +526,7 @@ func detectCycles(topo *Topology) error {
 	visit = func(op *Operation) error {
 		switch state[op] {
 		case visiting:
-			return fmt.Errorf("cycle detected involving %s", op.Ref)
+			return fmt.Errorf("%w involving %s", ErrCycleDetected, op.Ref)
 		case visited:
 			return nil
 		}

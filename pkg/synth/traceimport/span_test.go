@@ -772,3 +772,29 @@ func TestReadFirstLineReturnsReadErrors(t *testing.T) {
 	_, _, err := readFirstLine(bufio.NewReaderSize(r, 16), 3)
 	require.ErrorIs(t, err, readErr)
 }
+
+func TestParseSpansSentinelErrors(t *testing.T) {
+	tests := []struct {
+		name   string
+		input  string
+		format Format
+		want   error
+	}{
+		{"empty stdouttrace", "", FormatStdouttrace, ErrNoSpans},
+		{"blank auto input", "\n\n", FormatAuto, ErrNoSpans},
+		{"OTLP without spans", `{"resourceSpans":[]}`, FormatOTLP, ErrNoSpans},
+		{"Jaeger without spans", `{"data":[]}`, FormatJaeger, ErrNoSpans},
+		{"unknown format", "{}", Format("zipkin"), ErrUnknownFormat},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseSpans(strings.NewReader(tt.input), tt.format)
+			require.ErrorIs(t, err, tt.want)
+		})
+	}
+
+	t.Run("unknown format message is unchanged", func(t *testing.T) {
+		_, err := ParseSpans(strings.NewReader("{}"), Format("zipkin"))
+		assert.EqualError(t, err, `unknown format "zipkin", valid formats: auto, stdouttrace, otlp, jaeger, meta-summary`)
+	})
+}
