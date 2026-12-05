@@ -701,10 +701,7 @@ func (e *Engine) emitRejectionSpan(ctx context.Context, op, parent *Operation, s
 			parentService, parentOperation,
 			startTime, rejectionDuration,
 			true, kind,
-			[]attribute.KeyValue{
-				attribute.Bool("synth.rejected", true),
-				attribute.String("synth.rejection_reason", reason),
-			},
+			rejectionObserverAttrs(reason),
 			scenarioNames,
 			span.SpanContext(),
 		)
@@ -714,6 +711,16 @@ func (e *Engine) emitRejectionSpan(ctx context.Context, op, parent *Operation, s
 	}
 
 	return endTime, true
+}
+
+// rejectionObserverAttrs returns the attributes passed to observers for a
+// rejected span. Both the batch and realtime paths must use it so observers
+// see identical attributes regardless of emission mode.
+func rejectionObserverAttrs(reason string) []attribute.KeyValue {
+	return []attribute.KeyValue{
+		attribute.Bool("synth.rejected", true),
+		attribute.String("synth.rejection_reason", reason),
+	}
 }
 
 type activeCall struct {
