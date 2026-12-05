@@ -5,13 +5,16 @@ package synth
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // metricInstrument holds one OTel instrument and its recording configuration.
@@ -46,13 +49,20 @@ type MetricObserver struct {
 
 // NewMetricObserver creates a MetricObserver from topology metric definitions.
 // Each meter should carry a resource with the correct service.name for its service.
+// Services and operations are visited in sorted order so that gauge callback
+// seeds drawn from rng are assigned deterministically. A nil rng is replaced
+// with a randomly seeded one.
 func NewMetricObserver(meters map[string]metric.Meter, topo *Topology, rng *rand.Rand) (*MetricObserver, error) {
+	if rng == nil {
+		rng = rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())) //nolint:gosec // synthetic data, not security-sensitive
+	}
 	m := &MetricObserver{
 		services: make(map[string][]metricInstrument),
 		rng:      rng,
 	}
 
-	for svcName, svc := range topo.Services {
+	for _, svcName := range slices.Sorted(maps.Keys(topo.Services)) {
+		svc := topo.Services[svcName]
 		meter := meters[svcName]
 		if meter == nil {
 			continue
@@ -75,7 +85,8 @@ func NewMetricObserver(meters map[string]metric.Meter, topo *Topology, rng *rand
 		}
 
 		// Operation-level metrics (fire only for the specific operation)
-		for _, op := range svc.Operations {
+		for _, opName := range slices.Sorted(maps.Keys(svc.Operations)) {
+			op := svc.Operations[opName]
 			for _, md := range op.Metrics {
 				inst, keep, err := m.createInstrument(meter, md, svcName, op.Name)
 				if err != nil {
@@ -285,17 +296,21 @@ func (m *MetricObserver) recordInterval(inst *metricInstrument) {
 // process: a mean-reverting random walk whose stationary distribution matches
 // the configured mean and standard deviation, with mean-reversion timescale
 // md.Walk. Walk timescales relate to wall-clock time between collections.
+//
+// Collection runs asynchronously and cannot share the observer's rng, so each
+// gauge draws a child rng seeded from it at construction. The child rng and
+// walk state are guarded by callbackMu.
 func (m *MetricObserver) gaugeCallback(md MetricDefinition, scopeRef, operation string) metric.Float64Callback {
 	base := md.Value
-	// Walk state persists across collection cycles in this closure.
-	var walkMu sync.Mutex
+	rng := rand.New(rand.NewPCG(m.rng.Uint64(), m.rng.Uint64())) //nolint:gosec // synthetic data, not security-sensitive
+	var callbackMu sync.Mutex
 	var current float64
 	var lastSample time.Time
 
 	return func(_ context.Context, obs metric.Float64Observer) error {
-		// Create a fresh rng inside the callback — it runs asynchronously
-		// during collection and cannot share the observer's rng.
-		rng := rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())) //nolint:gosec // synthetic data
+		callbackMu.Lock()
+		defer callbackMu.Unlock()
+
 		attrs := buildMetricAttrs(md.Attributes, operation, rng)
 		dist, _ := m.effectiveValue(scopeRef, md.Name, base)
 
@@ -304,7 +319,6 @@ func (m *MetricObserver) gaugeCallback(md MetricDefinition, scopeRef, operation 
 			return nil
 		}
 
-		walkMu.Lock()
 		now := time.Now()
 		if lastSample.IsZero() {
 			current = dist.Sample(rng)
@@ -317,10 +331,7 @@ func (m *MetricObserver) gaugeCallback(md MetricDefinition, scopeRef, operation 
 		}
 		lastSample = now
 		current = clampValue(current, md.Min, md.Max)
-		value := current
-		walkMu.Unlock()
-
-		obs.Observe(value, attrs)
+		obs.Observe(current, attrs)
 		return nil
 	}
 }
@@ -348,7 +359,8 @@ func buildMetricAttrs(attrGens Attributes, operation string, rng *rand.Rand) met
 	return metric.WithAttributes(attrs...)
 }
 
-// Observe records metrics derived from the completed span.
+// Observe records metrics derived from the completed span. The span context
+// is passed to each recording so the SDK can attach trace exemplars.
 // Note: metric data points are timestamped at collection time by the OTel SDK's
 // PeriodicReader. The Metrics API does not support caller-supplied timestamps;
 // time offsets are applied at export time by NewTimeOffsetMetricExporter.
@@ -357,6 +369,7 @@ func (m *MetricObserver) Observe(info SpanInfo) {
 	if len(instruments) == 0 {
 		return
 	}
+	ctx := trace.ContextWithSpanContext(context.Background(), info.SpanContext)
 
 	for i := range instruments {
 		inst := &instruments[i]
@@ -379,24 +392,24 @@ func (m *MetricObserver) Observe(info SpanInfo) {
 
 		switch {
 		case inst.int64Counter != nil:
-			inst.int64Counter.Add(context.Background(), 1, attrs)
+			inst.int64Counter.Add(ctx, 1, attrs)
 
 		case inst.float64Counter != nil:
-			inst.float64Counter.Add(context.Background(), max(0, sampledValue), attrs)
+			inst.float64Counter.Add(ctx, max(0, sampledValue), attrs)
 
 		case inst.int64UpDownCounter != nil:
 			// -1 on span end (the +1 happens in ObserveStart)
-			inst.int64UpDownCounter.Add(context.Background(), -1, attrs)
+			inst.int64UpDownCounter.Add(ctx, -1, attrs)
 
 		case inst.float64UpDownCounter != nil:
-			inst.float64UpDownCounter.Add(context.Background(), sampledValue, attrs)
+			inst.float64UpDownCounter.Add(ctx, sampledValue, attrs)
 
 		case inst.float64Histogram != nil:
 			if inst.value != nil {
-				inst.float64Histogram.Record(context.Background(), sampledValue, attrs)
+				inst.float64Histogram.Record(ctx, sampledValue, attrs)
 			} else {
 				duration := durationInUnit(info.Duration, inst.unit)
-				inst.float64Histogram.Record(context.Background(), duration, attrs)
+				inst.float64Histogram.Record(ctx, duration, attrs)
 			}
 		}
 	}

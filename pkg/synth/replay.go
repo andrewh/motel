@@ -367,10 +367,7 @@ func buildReplayPlans(t RecordedTrace, shift time.Duration, preserveIDs bool) ([
 			kind = trace.SpanKindInternal
 		}
 
-		attrs := make([]attribute.KeyValue, 0, len(s.Attributes))
-		for k, v := range s.Attributes {
-			attrs = append(attrs, attribute.String(k, v))
-		}
+		attrs := appendSortedStringAttrs(make([]attribute.KeyValue, 0, len(s.Attributes)), s.Attributes)
 
 		var spanID trace.SpanID
 		if preserveIDs {

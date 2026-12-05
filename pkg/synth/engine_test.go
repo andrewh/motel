@@ -4,6 +4,8 @@ package synth
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"sync"
@@ -3196,4 +3198,79 @@ func TestSeededRunsFullyDeterministic(t *testing.T) {
 	first := runOnce()
 	second := runOnce()
 	require.Equal(t, first, second, "seeded runs must produce identical spans, including attribute values")
+}
+
+func TestServiceAttributesEmittedInKeyOrder(t *testing.T) {
+	t.Parallel()
+
+	const attrCount = 12
+	serviceAttrs := make(map[string]string, attrCount)
+	for i := range attrCount {
+		serviceAttrs[fmt.Sprintf("svc.attr.%02d", attrCount-i)] = fmt.Sprintf("v%d", i)
+	}
+	wantKeys := slices.Sorted(maps.Keys(serviceAttrs))
+	keysOf := func(attrs []attribute.KeyValue) []string {
+		keys := make([]string, 0, len(attrs))
+		for _, kv := range attrs {
+			if _, ok := serviceAttrs[string(kv.Key)]; ok {
+				keys = append(keys, string(kv.Key))
+			}
+		}
+		return keys
+	}
+
+	cfg := &Config{
+		Services: []ServiceConfig{{
+			Name:       "api",
+			Attributes: serviceAttrs,
+			Operations: []OperationConfig{{Name: "get", Duration: "1ms"}},
+		}},
+		Traffic: TrafficConfig{Rate: "10/s"},
+	}
+
+	t.Run("walkTrace spans and observers", func(t *testing.T) {
+		t.Parallel()
+		engine, exporter, tp := newTestEngine(t, cfg)
+		obs := &recordingObserver{}
+		engine.Observers = []SpanObserver{obs}
+		for range 5 {
+			var stats Stats
+			spanCount := 0
+			engine.walkTrace(context.Background(), engine.Topology.Roots[0], nil, time.Now(), 0, nil, nil, &stats, &spanCount, DefaultMaxSpansPerTrace, false, false)
+		}
+		require.NoError(t, tp.ForceFlush(context.Background()))
+		for _, span := range exporter.GetSpans() {
+			assert.Equal(t, wantKeys, keysOf(span.Attributes))
+		}
+		for _, info := range obs.get() {
+			assert.Equal(t, wantKeys, keysOf(info.Attrs))
+		}
+	})
+
+	t.Run("planTrace", func(t *testing.T) {
+		t.Parallel()
+		engine, _, _ := newTestEngine(t, cfg)
+		for range 5 {
+			var stats Stats
+			var plans []SpanPlan
+			spanCount := 0
+			engine.planTrace(engine.Topology.Roots[0], nil, -1, time.Now(), 0, nil, nil, &stats, &plans, &spanCount, DefaultMaxSpansPerTrace, false, false)
+			require.Len(t, plans, 1)
+			assert.Equal(t, wantKeys, keysOf(plans[0].Attrs))
+		}
+	})
+
+	t.Run("replay", func(t *testing.T) {
+		t.Parallel()
+		start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+		rec := RecordedTrace{TraceID: "t", Spans: []RecordedSpan{{
+			SpanID: "a", Service: "api", Operation: "get", Start: start, End: start.Add(time.Millisecond), Attributes: serviceAttrs,
+		}}}
+		for range 5 {
+			plans, err := buildReplayPlans(rec, 0, false)
+			require.NoError(t, err)
+			require.Len(t, plans, 1)
+			assert.Equal(t, wantKeys, keysOf(plans[0].Attrs))
+		}
+	})
 }
