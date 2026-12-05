@@ -4,6 +4,7 @@ package traceimport
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -686,4 +687,69 @@ func TestIsZeroID(t *testing.T) {
 	assert.True(t, isZeroID("00"))
 	assert.False(t, isZeroID("0a00000000000000"))
 	assert.False(t, isZeroID(""))
+}
+
+func TestParseOTLP_RejectsOverflowTimestamps(t *testing.T) {
+	const (
+		valid    = "1700000000000000000"
+		overflow = "9223372036854775808"
+	)
+	otlpInput := func(start, end string) string {
+		return fmt.Sprintf(`{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"api"}}]},`+
+			`"scopeSpans":[{"scope":{"name":"api"},"spans":[{"traceId":"AQIDBAUGBwgJCgsMDQ4PEA==","spanId":"AQIDBAUGBwg=",`+
+			`"name":"GET /users","startTimeUnixNano":%q,"endTimeUnixNano":%q,"status":{}}]}]}]}`, start, end)
+	}
+
+	tests := []struct {
+		name, start, end, field string
+	}{
+		{"start", overflow, valid, "startTimeUnixNano"},
+		{"end", valid, overflow, "endTimeUnixNano"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseSpans(strings.NewReader(otlpInput(tt.start, tt.end)), FormatOTLP)
+			require.ErrorIs(t, err, ErrInvalidTimestamp)
+			assert.Contains(t, err.Error(), tt.field)
+			assert.Contains(t, err.Error(), "span 0102030405060708")
+		})
+	}
+
+	t.Run("maximum int64 is accepted", func(t *testing.T) {
+		spans, err := ParseSpans(strings.NewReader(otlpInput(valid, "9223372036854775807")), FormatOTLP)
+		require.NoError(t, err)
+		require.Len(t, spans, 1)
+		assert.True(t, spans[0].EndTime.After(spans[0].StartTime))
+	})
+}
+
+func TestParseJaeger_RejectsInvalidDurations(t *testing.T) {
+	jaegerInput := func(start, duration int64) string {
+		return fmt.Sprintf(`{"data":[{"traceID":"abc","spans":[{"traceID":"abc","spanID":"def","operationName":"op",`+
+			`"references":[],"startTime":%d,"duration":%d,"tags":[],"processID":"p1"}],`+
+			`"processes":{"p1":{"serviceName":"api"}}}]}`, start, duration)
+	}
+
+	tests := []struct {
+		name            string
+		start, duration int64
+		want            string
+	}{
+		{"negative duration", 1700000000000000, -1, "negative duration"},
+		{"end overflows", math.MaxInt64 - 10, 11, "overflows"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseSpans(strings.NewReader(jaegerInput(tt.start, tt.duration)), FormatJaeger)
+			require.ErrorIs(t, err, ErrInvalidTimestamp)
+			assert.Contains(t, err.Error(), tt.want)
+			assert.Contains(t, err.Error(), "span def")
+		})
+	}
+
+	t.Run("end at maximum int64 is accepted", func(t *testing.T) {
+		spans, err := ParseSpans(strings.NewReader(jaegerInput(math.MaxInt64-10, 10)), FormatJaeger)
+		require.NoError(t, err)
+		require.Len(t, spans, 1)
+	})
 }
