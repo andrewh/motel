@@ -201,12 +201,16 @@ func finishSpan(span trace.Span, plan *SpanPlan, plans []SpanPlan, observers []S
 
 	if len(observers) > 0 {
 		parentService, parentOperation := planParentNames(plans, plan)
+		attrs := plan.Attrs
+		if plan.Rejected {
+			attrs = rejectionObserverAttrs(plan.RejectionReason)
+		}
 		info := newSpanInfo(
 			plan.Service, plan.Operation,
 			parentService, parentOperation,
 			plan.StartTime, plan.EndTime.Sub(plan.StartTime),
 			plan.IsError, plan.Kind,
-			plan.Attrs, plan.Scenarios,
+			attrs, plan.Scenarios,
 			span.SpanContext(),
 		)
 		for _, obs := range observers {
