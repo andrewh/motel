@@ -917,3 +917,89 @@ func TestMetricObserverRecordsTraceExemplars(t *testing.T) {
 	assert.Equal(t, traceID[:], hist.DataPoints[0].Exemplars[0].TraceID)
 	assert.Equal(t, spanID[:], hist.DataPoints[0].Exemplars[0].SpanID)
 }
+
+func gaugeTopology(services ...string) *Topology {
+	dist := FloatDistribution{Mean: 50, StdDev: 10}
+	topo := &Topology{Services: map[string]*Service{}}
+	for _, name := range services {
+		svc := &Service{
+			Name:       name,
+			Operations: map[string]*Operation{},
+			Metrics:    []MetricDefinition{{Name: name + ".gauge", Type: "gauge", Value: &dist}},
+		}
+		for _, opName := range []string{"read", "write", "delete"} {
+			op := &Operation{
+				Service: svc,
+				Name:    opName,
+				Ref:     name + "." + opName,
+				Metrics: []MetricDefinition{{Name: name + "." + opName + ".gauge", Type: "gauge", Value: &dist}},
+			}
+			svc.Operations[opName] = op
+			topo.Roots = append(topo.Roots, op)
+		}
+		topo.Services[name] = svc
+	}
+	return topo
+}
+
+func collectGaugeValues(t *testing.T, reader *sdkmetric.ManualReader) map[string]float64 {
+	t.Helper()
+	values := map[string]float64{}
+	for _, sm := range collectMetrics(t, reader).ScopeMetrics {
+		for _, m := range sm.Metrics {
+			gauge, ok := m.Data.(metricdata.Gauge[float64])
+			require.True(t, ok, "%s should be a gauge", m.Name)
+			require.Len(t, gauge.DataPoints, 1)
+			values[m.Name] = gauge.DataPoints[0].Value
+		}
+	}
+	return values
+}
+
+func TestMetricObserverGaugeSeedDeterminism(t *testing.T) {
+	t.Parallel()
+
+	const collections = 5
+	services := []string{"alpha", "beta", "gamma", "delta"}
+
+	run := func(seed uint64) []map[string]float64 {
+		reader := sdkmetric.NewManualReader()
+		mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+		t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+		_, err := NewMetricObserver(testMeters(mp, services...), gaugeTopology(services...), rand.New(rand.NewPCG(seed, 0))) //nolint:gosec // deterministic seed for testing
+		require.NoError(t, err)
+		sequence := make([]map[string]float64, collections)
+		for i := range sequence {
+			sequence[i] = collectGaugeValues(t, reader)
+		}
+		return sequence
+	}
+
+	first := run(7)
+	require.Len(t, first[0], len(services)*4)
+	assert.Equal(t, first, run(7), "same seed must give identical gauge sequences")
+	assert.NotEqual(t, first, run(8), "different seeds should give different gauge sequences")
+}
+
+func TestMetricObserverNilRng(t *testing.T) {
+	t.Parallel()
+
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+
+	dist := FloatDistribution{Mean: 10, StdDev: 2}
+	topo := testTopology("svc", []MetricDefinition{
+		{Name: "value.sum", Type: "counter", Value: &dist},
+		{Name: "level", Type: "gauge", Value: &dist},
+	}, "op", nil)
+
+	obs, err := NewMetricObserver(testMeters(mp, "svc"), topo, nil)
+	require.NoError(t, err)
+	require.NotPanics(t, func() {
+		obs.Observe(SpanInfo{Service: "svc", Operation: "op", Duration: time.Millisecond})
+	})
+	rm := collectMetrics(t, reader)
+	assert.NotNil(t, findMetric(rm, "value.sum"))
+	assert.NotNil(t, findMetric(rm, "level"))
+}
