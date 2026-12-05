@@ -462,30 +462,84 @@ traffic:
 	})
 }
 
+var tracesOnly = map[string]bool{signalTraces: true}
+
+func TestCheckEndpointPerSignal(t *testing.T) {
+	listen := func(t *testing.T) string {
+		t.Helper()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = ln.Close() })
+		return ln.Addr().String()
+	}
+	closedLn, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	unreachable := closedLn.Addr().String()
+	require.NoError(t, closedLn.Close())
+	httpOpts := runOptions{protocol: "http/protobuf", protocolSet: true}
+
+	t.Run("metrics only uses metrics endpoint", func(t *testing.T) {
+		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+		t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", unreachable)
+		t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "http://"+listen(t))
+		err := checkEndpoint(httpOpts, "test.yaml", map[string]bool{signalMetrics: true})
+		require.NoError(t, err)
+	})
+
+	t.Run("logs only uses logs endpoint", func(t *testing.T) {
+		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+		t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", unreachable)
+		t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "http://"+listen(t))
+		err := checkEndpoint(httpOpts, "test.yaml", map[string]bool{signalLogs: true})
+		require.NoError(t, err)
+	})
+
+	t.Run("unreachable signal is named when targets differ", func(t *testing.T) {
+		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+		t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://"+listen(t))
+		t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "http://"+unreachable)
+		err := checkEndpoint(httpOpts, "test.yaml", map[string]bool{signalTraces: true, signalMetrics: true})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "cannot reach OTLP collector for metrics at "+unreachable)
+	})
+
+	t.Run("shared target omits signal name", func(t *testing.T) {
+		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://"+unreachable)
+		err := checkEndpoint(httpOpts, "test.yaml", map[string]bool{signalTraces: true, signalMetrics: true, signalLogs: true})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "cannot reach OTLP collector at "+unreachable)
+	})
+
+	t.Run("no enabled signals skips the check", func(t *testing.T) {
+		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://"+unreachable)
+		require.NoError(t, checkEndpoint(httpOpts, "test.yaml", map[string]bool{}))
+	})
+}
+
 func TestCheckEndpoint(t *testing.T) {
 	t.Parallel()
 
 	t.Run("unreachable default endpoint", func(t *testing.T) {
 		t.Parallel()
-		err := checkEndpoint(runOptions{protocol: "http/protobuf", protocolSet: true}, "test.yaml")
+		err := checkEndpoint(runOptions{protocol: "http/protobuf", protocolSet: true}, "test.yaml", tracesOnly)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "cannot reach OTLP collector at localhost:4318")
 		assert.Contains(t, err.Error(), "--stdout")
 		assert.Contains(t, err.Error(), "--endpoint")
 		assert.Contains(t, err.Error(), "Without --duration, motel runs for 1 minute")
-		assert.Contains(t, err.Error(), "test.yaml")
+		assert.Contains(t, err.Error(), "test.yaml", tracesOnly)
 	})
 
 	t.Run("unreachable grpc default endpoint", func(t *testing.T) {
 		t.Parallel()
-		err := checkEndpoint(runOptions{protocol: "grpc", protocolSet: true}, "test.yaml")
+		err := checkEndpoint(runOptions{protocol: "grpc", protocolSet: true}, "test.yaml", tracesOnly)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "cannot reach OTLP collector at localhost:4317")
 	})
 
 	t.Run("unreachable custom endpoint", func(t *testing.T) {
 		t.Parallel()
-		err := checkEndpoint(runOptions{endpoint: "192.0.2.1:9999", endpointSet: true, protocol: "http/protobuf", protocolSet: true}, "test.yaml")
+		err := checkEndpoint(runOptions{endpoint: "192.0.2.1:9999", endpointSet: true, protocol: "http/protobuf", protocolSet: true}, "test.yaml", tracesOnly)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "cannot reach OTLP collector at 192.0.2.1:9999")
 	})
@@ -496,7 +550,7 @@ func TestCheckEndpoint(t *testing.T) {
 		require.NoError(t, err)
 		defer ln.Close() //nolint:errcheck // best-effort close in test
 
-		err = checkEndpoint(runOptions{endpoint: ln.Addr().String(), endpointSet: true, protocol: "http/protobuf", protocolSet: true}, "test.yaml")
+		err = checkEndpoint(runOptions{endpoint: ln.Addr().String(), endpointSet: true, protocol: "http/protobuf", protocolSet: true}, "test.yaml", tracesOnly)
 		require.NoError(t, err)
 	})
 
@@ -506,13 +560,13 @@ func TestCheckEndpoint(t *testing.T) {
 		require.NoError(t, err)
 		defer ln.Close() //nolint:errcheck // best-effort close in test
 
-		err = checkEndpoint(runOptions{endpoint: "http://" + ln.Addr().String() + "/v1/traces", endpointSet: true, protocol: "http/protobuf", protocolSet: true}, "test.yaml")
+		err = checkEndpoint(runOptions{endpoint: "http://" + ln.Addr().String() + "/v1/traces", endpointSet: true, protocol: "http/protobuf", protocolSet: true}, "test.yaml", tracesOnly)
 		require.NoError(t, err)
 	})
 
 	t.Run("endpoint without port gets default", func(t *testing.T) {
 		t.Parallel()
-		err := checkEndpoint(runOptions{endpoint: "192.0.2.1", endpointSet: true, protocol: "http/protobuf", protocolSet: true}, "test.yaml")
+		err := checkEndpoint(runOptions{endpoint: "192.0.2.1", endpointSet: true, protocol: "http/protobuf", protocolSet: true}, "test.yaml", tracesOnly)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "192.0.2.1:4318")
 	})
