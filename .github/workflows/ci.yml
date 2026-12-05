@@ -10,6 +10,7 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
+      - '.golangci.yml'
       - '.github/workflows/ci.yml'
   pull_request:
     branches: [main]
@@ -21,6 +22,8 @@ concurrency:
 env:
   # Keep in step with the collector image in docs/examples/compose/docker-compose.yaml.
   OTELCOL_CONTRIB_VERSION: '0.156.0'
+  GOLANGCI_LINT_VERSION: 'v2.15.0'
+  GOVULNCHECK_VERSION: 'v1.10.0'
 
 jobs:
   test:
@@ -33,6 +36,22 @@ jobs:
           go-version: '1.27'
       - run: make lint
       - run: make test
+
+  static-analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27'
+      - name: Install golangci-lint and govulncheck
+        run: |
+          go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"
+          go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+      - run: make golangci
+      - run: make vulncheck
+      - run: make wasm
 
   race:
     runs-on: ubuntu-latest
