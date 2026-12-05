@@ -5,7 +5,7 @@ package traceimport
 import (
 	"fmt"
 	"math"
-	"sort"
+	"slices"
 	"time"
 )
 
@@ -168,7 +168,7 @@ func foldedCalls(node *SpanNode, path []string) (calls []*SpanNode, errored bool
 			anomalies++
 		}
 		childRef := child.Span.Service + "." + child.Span.Operation
-		if containsString(path, childRef) {
+		if slices.Contains(path, childRef) {
 			if child.Span.IsError {
 				errored = true
 			}
@@ -183,15 +183,6 @@ func foldedCalls(node *SpanNode, path []string) (calls []*SpanNode, errored bool
 		}
 	}
 	return calls, errored, anomalies
-}
-
-func containsString(haystack []string, needle string) bool {
-	for _, s := range haystack {
-		if s == needle {
-			return true
-		}
-	}
-	return false
 }
 
 func (o *OpStats) RecordDuration(d time.Duration, weight int) {
@@ -287,8 +278,8 @@ func isSequential(children []*SpanNode) bool {
 	// Sort by start time
 	sorted := make([]*SpanNode, len(children))
 	copy(sorted, children)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].Span.StartTime.Before(sorted[j].Span.StartTime)
+	slices.SortFunc(sorted, func(a, b *SpanNode) int {
+		return a.Span.StartTime.Compare(b.Span.StartTime)
 	})
 	for i := 1; i < len(sorted); i++ {
 		gap := sorted[i].Span.StartTime.Sub(sorted[i-1].Span.EndTime)
@@ -352,7 +343,7 @@ func ownTime(node *SpanNode, calls []*SpanNode) time.Duration {
 			intervals = append(intervals, interval{start, end})
 		}
 	}
-	sort.Slice(intervals, func(i, j int) bool { return intervals[i].start.Before(intervals[j].start) })
+	slices.SortFunc(intervals, func(a, b interval) int { return a.start.Compare(b.start) })
 	var occupied time.Duration
 	end := node.Span.StartTime
 	for _, span := range intervals {

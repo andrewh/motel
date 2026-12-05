@@ -8,6 +8,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -15,7 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -205,8 +206,8 @@ func convertOne(data []byte) (string, error) {
 
 	// Sort operations within each service for deterministic output.
 	for _, svc := range services {
-		sort.Slice(svc.ops, func(i, j int) bool {
-			return svc.ops[i].name < svc.ops[j].name
+		slices.SortFunc(svc.ops, func(a, b *opInfo) int {
+			return cmp.Compare(a.name, b.name)
 		})
 	}
 

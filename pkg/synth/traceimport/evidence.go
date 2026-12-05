@@ -2,11 +2,12 @@ package traceimport
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"math"
 	"math/rand/v2"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -197,7 +198,7 @@ func quantiles(values []float64) Quantiles {
 		return Quantiles{}
 	}
 	sorted := append([]float64(nil), values...)
-	sort.Float64s(sorted)
+	slices.Sort(sorted)
 	return Quantiles{MedianNS: sorted[int(math.Ceil(float64(len(sorted))*medianProbability))-1], P95NS: sorted[int(math.Ceil(float64(len(sorted))*p95Probability))-1]}
 }
 
@@ -296,11 +297,8 @@ func sortedOperationKeys(operations map[OperationKey]*OperationEvidence) []Opera
 	for key := range operations {
 		keys = append(keys, key)
 	}
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].Service != keys[j].Service {
-			return keys[i].Service < keys[j].Service
-		}
-		return keys[i].Operation < keys[j].Operation
+	slices.SortFunc(keys, func(a, b OperationKey) int {
+		return cmp.Or(cmp.Compare(a.Service, b.Service), cmp.Compare(a.Operation, b.Operation))
 	})
 	return keys
 }

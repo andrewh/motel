@@ -5,8 +5,9 @@ package semconv
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	semconvdata "github.com/andrewh/motel/third_party/semconv"
@@ -139,12 +140,7 @@ func (r *Registry) Domain(name string) []*Group {
 
 // Domains returns a sorted list of all domain names.
 func (r *Registry) Domains() []string {
-	domains := make([]string, 0, len(r.byDomain))
-	for d := range r.byDomain {
-		domains = append(domains, d)
-	}
-	sort.Strings(domains)
-	return domains
+	return slices.Sorted(maps.Keys(r.byDomain))
 }
 
 // Groups returns all groups in the registry.
