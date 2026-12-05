@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -305,7 +305,7 @@ func parseChildrenSet(value string) ([]string, error) {
 		}
 		children = append(children, child)
 	}
-	sort.Strings(children)
+	slices.Sort(children)
 	return children, nil
 }
 

@@ -59,7 +59,7 @@ func benchmarkTopology() *Config {
 					Name:     "get",
 					Duration: "2ms +/- 1ms",
 					Attributes: map[string]AttributeValueConfig{
-						"cache.hit": {Probability: ptrFloat64(0.8)},
+						"cache.hit": {Probability: new(0.8)},
 					},
 				}},
 			},
@@ -67,8 +67,6 @@ func benchmarkTopology() *Config {
 		Traffic: TrafficConfig{Rate: "100/s"},
 	}
 }
-
-func ptrFloat64(v float64) *float64 { return &v }
 
 func BenchmarkWalkTrace(b *testing.B) {
 	cfg := benchmarkTopology()
