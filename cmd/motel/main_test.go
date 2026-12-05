@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1800,4 +1802,22 @@ func TestImportReport(t *testing.T) {
 	cfg, err := synth.ParseConfig(out.Bytes())
 	require.NoError(t, err)
 	require.NotNil(t, cfg.Import)
+}
+
+func TestPprofMux(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(newPprofMux())
+	t.Cleanup(srv.Close)
+	for _, path := range []string{"/debug/pprof/", "/debug/pprof/heap", "/debug/pprof/goroutine?debug=1", "/debug/pprof/cmdline"} {
+		resp, err := http.Get(srv.URL + path) //nolint:noctx // test request to a local server
+		require.NoError(t, err, path)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode, path)
+	}
+
+	resp, err := http.Get(srv.URL + "/") //nolint:noctx // test request to a local server
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode, "only profiling endpoints are served")
 }

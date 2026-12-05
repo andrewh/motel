@@ -11,7 +11,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
-	_ "net/http/pprof" //nolint:gosec // pprof endpoint is opt-in via --pprof flag
+	"net/http/pprof"
 	"net/url"
 	"os"
 	"os/signal"
@@ -877,6 +877,23 @@ func checkEndpoint(opts runOptions, configPath string) error {
 	return nil
 }
 
+// pprofReadHeaderTimeout bounds how long the --pprof server waits for request
+// headers, so idle or slow clients cannot hold connections open indefinitely.
+const pprofReadHeaderTimeout = 5 * time.Second
+
+// newPprofMux registers the net/http/pprof handlers on a dedicated mux, so the
+// --pprof server exposes only profiling endpoints rather than everything
+// registered on http.DefaultServeMux.
+func newPprofMux() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/debug/pprof/", pprof.Index)
+	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	return mux
+}
+
 func runGenerate(ctx context.Context, configPath string, opts runOptions) error {
 	if opts.pprofAddr != "" {
 		pprofListener, listenErr := net.Listen("tcp", opts.pprofAddr)
@@ -884,7 +901,11 @@ func runGenerate(ctx context.Context, configPath string, opts runOptions) error 
 			return fmt.Errorf("starting pprof server: %w", listenErr)
 		}
 
-		pprofServer := &http.Server{Addr: opts.pprofAddr, Handler: http.DefaultServeMux}
+		pprofServer := &http.Server{
+			Addr:              opts.pprofAddr,
+			Handler:           newPprofMux(),
+			ReadHeaderTimeout: pprofReadHeaderTimeout,
+		}
 		go func() {
 			fmt.Fprintf(os.Stderr, "pprof server listening on %s\n", pprofListener.Addr())
 			if err := pprofServer.Serve(pprofListener); err != nil && err != http.ErrServerClosed { //nolint:gosec // pprof server is opt-in via flag
