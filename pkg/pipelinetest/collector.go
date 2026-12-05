@@ -1,6 +1,7 @@
 package pipelinetest
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -59,6 +60,10 @@ func SupportsComponent(name string) bool {
 	return ok
 }
 
+// componentsTimeout bounds the "components" probe so a hung collector binary
+// cannot stall the test suite.
+const componentsTimeout = 30 * time.Second
+
 var (
 	componentsMu    sync.Mutex
 	componentsCache = map[string]map[string]struct{}{}
@@ -76,9 +81,11 @@ func componentNames(bin string) (map[string]struct{}, error) {
 		return cached, nil
 	}
 
-	out, err := exec.Command(bin, "components").Output() //nolint:gosec // binary path is operator-controlled
+	ctx, cancel := context.WithTimeout(context.Background(), componentsTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "components").Output() //nolint:gosec // binary path is operator-controlled
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listing collector components: %w", err)
 	}
 
 	type entry struct {
@@ -242,6 +249,12 @@ func StartMulti(config string, sinks ...*Sink) (*Collector, error) {
 	if err != nil {
 		return nil, err
 	}
+	started := false
+	defer func() {
+		if !started {
+			_ = os.RemoveAll(dir)
+		}
+	}()
 	configPath := filepath.Join(dir, "collector.yaml")
 	if err := os.WriteFile(configPath, []byte(rendered), 0o600); err != nil {
 		return nil, err
@@ -258,6 +271,7 @@ func StartMulti(config string, sinks ...*Sink) (*Collector, error) {
 		_ = stderr.Close()
 		return nil, fmt.Errorf("start collector: %w", err)
 	}
+	started = true
 
 	c := &Collector{
 		OTLPEndpoint: fmt.Sprintf("127.0.0.1:%d", otlpPort),
