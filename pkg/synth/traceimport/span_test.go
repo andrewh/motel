@@ -4,9 +4,12 @@ package traceimport
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -761,4 +764,11 @@ func TestReadFirstLine(t *testing.T) {
 			assert.Equal(t, tt.wantLine, string(line))
 		})
 	}
+}
+
+func TestReadFirstLineReturnsReadErrors(t *testing.T) {
+	readErr := errors.New("disk on fire")
+	r := io.MultiReader(strings.NewReader("abcdef"), iotest.ErrReader(readErr))
+	_, _, err := readFirstLine(bufio.NewReaderSize(r, 16), 3)
+	require.ErrorIs(t, err, readErr)
 }
