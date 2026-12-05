@@ -28,6 +28,13 @@ Or with Go:
 go install github.com/andrewh/motel/cmd/motel@latest
 ```
 
+Or with Nix (flakes enabled):
+
+```sh
+nix run github:andrewh/motel -- --help    # run without installing
+nix profile add github:andrewh/motel      # install
+```
+
 Or download a binary from the [releases page](https://github.com/andrewh/motel/releases).
 
 ## Quick start
