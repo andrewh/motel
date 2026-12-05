@@ -21,6 +21,7 @@ import (
 
 	"github.com/andrewh/motel/pkg/semconv"
 	"github.com/andrewh/motel/pkg/synth"
+	"github.com/andrewh/motel/pkg/synth/traceimport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -1796,4 +1797,15 @@ func TestPprofMux(t *testing.T) {
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode, "only profiling endpoints are served")
+}
+
+func TestImportEmptyInputShowsUsageHint(t *testing.T) {
+	t.Parallel()
+
+	root := rootCmd()
+	root.SetIn(strings.NewReader(""))
+	root.SetArgs([]string{"import", writeTestFile(t, "empty.jsonl", "")})
+	err := root.Execute()
+	require.ErrorIs(t, err, traceimport.ErrNoSpans)
+	assert.Contains(t, err.Error(), "Provide a file or pipe stdin")
 }

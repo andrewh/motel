@@ -568,7 +568,7 @@ func importCmd() *cobra.Command {
 				RecordTo:         recordTo,
 			})
 			if err != nil {
-				if strings.Contains(err.Error(), "no spans found") {
+				if errors.Is(err, traceimport.ErrNoSpans) {
 					return fmt.Errorf("%w\n\nProvide a file or pipe stdin:\n  motel import traces.json\n  cat traces.json | motel import", err)
 				}
 				return err
