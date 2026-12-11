@@ -34,6 +34,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27'
+          check-latest: true
       - run: make lint
       - run: make test
 
@@ -45,6 +46,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27'
+          check-latest: true
       - name: Install golangci-lint and govulncheck
         run: |
           go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"
@@ -61,6 +63,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27'
+          check-latest: true
       - run: go test -race $(go list ./... | grep -v /third_party/)
 
   pipeline:
@@ -71,6 +74,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27'
+          check-latest: true
       - name: Install otelcol-contrib
         run: |
           base="https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${OTELCOL_CONTRIB_VERSION}"
@@ -103,6 +107,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27'
+          check-latest: true
       - run: make build
       - uses: actions/upload-artifact@v7
         with:
