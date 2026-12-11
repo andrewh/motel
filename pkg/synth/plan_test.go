@@ -628,3 +628,66 @@ func TestTraceModesEventsAndLinks(t *testing.T) {
 		})
 	}
 }
+
+func TestRejectionObserverAttrsMatchAcrossModes(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Config{
+		Services: []ServiceConfig{{
+			Name: "gateway",
+			Operations: []OperationConfig{{
+				Name:     "GET /users",
+				Duration: "10ms",
+				CircuitBreaker: &CircuitBreakerConfig{
+					FailureThreshold: 1,
+					Window:           "1s",
+					Cooldown:         "1h",
+				},
+			}},
+		}},
+		Traffic: TrafficConfig{Rate: "10/s"},
+	}
+
+	openCircuit := func(e *Engine) {
+		e.State = NewSimulationState(e.Topology)
+		st := e.State.Get(e.Topology.Roots[0].Ref)
+		require.NotNil(t, st)
+		st.Circuit = CircuitOpen
+	}
+
+	now := time.Now()
+
+	walkEngine, _, _ := newTestEngine(t, cfg)
+	openCircuit(walkEngine)
+	walkObs := &recordingObserver{}
+	walkEngine.Observers = []SpanObserver{walkObs}
+	var walkStats Stats
+	walkSpanCount := 0
+	walkEngine.walkTrace(
+		context.Background(), walkEngine.Topology.Roots[0], nil, now, 0, nil, nil,
+		&walkStats, &walkSpanCount, DefaultMaxSpansPerTrace, false, false,
+	)
+
+	planEngine, _, tp := newTestEngine(t, cfg)
+	openCircuit(planEngine)
+	var planStats Stats
+	var plans []SpanPlan
+	planSpanCount := 0
+	planEngine.planTrace(
+		planEngine.Topology.Roots[0], nil, -1, now, 0, nil, nil,
+		&planStats, &plans, &planSpanCount, DefaultMaxSpansPerTrace, false, false,
+	)
+	planObs := &recordingObserver{}
+	tracers := func(name string) trace.Tracer { return tp.Tracer(name) }
+	emitTrace(context.Background(), plans, now, time.Now(), tracers, []SpanObserver{planObs}, &realtimeStats{}, nil)
+
+	walkRecords := walkObs.get()
+	planRecords := planObs.get()
+	require.Len(t, walkRecords, 1)
+	require.Len(t, planRecords, 1)
+
+	want := rejectionObserverAttrs(ReasonCircuitOpen)
+	assert.ElementsMatch(t, want, walkRecords[0].Attrs)
+	assert.ElementsMatch(t, walkRecords[0].Attrs, planRecords[0].Attrs)
+	assert.True(t, planRecords[0].IsError)
+}

@@ -361,7 +361,7 @@ func (r *RemoveCallConfig) UnmarshalYAML(unmarshal func(any) error) error {
 // readSource fetches topology YAML from a URL or reads it from a local file.
 // URL fetches have a 10-second timeout and a 10 MB response body limit.
 func readSource(source string) ([]byte, error) {
-	if strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") {
+	if IsURLSource(source) {
 		client := &http.Client{
 			Timeout: 10 * time.Second,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {

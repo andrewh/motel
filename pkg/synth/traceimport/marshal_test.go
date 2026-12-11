@@ -108,3 +108,22 @@ func recordTestDuration(op *OpStats, d time.Duration, count int) {
 	op.RecordDuration(d, count)
 	op.TotalCount += count
 }
+
+func TestLeadingComment(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"header and blank line", "# a\n# b\n\nversion: 1\n", "# a\n# b\n\n"},
+		{"no comment", "version: 1\n# trailing\n", ""},
+		{"comment only", "# a\n", "# a\n"},
+		{"unterminated comment", "# a", ""},
+		{"empty", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, string(leadingComment([]byte(tt.in))))
+		})
+	}
+}
