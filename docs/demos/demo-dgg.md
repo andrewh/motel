@@ -249,9 +249,9 @@ END {
 ```
 
 ```output
-depth:    6x0  8x1  8x2  9x3  12x4  13x5  8x6  6x7  7x8  5x9  2x10  3x11  2x13  1x14  4x15  3x16  2x17  1x18  
-max depth: 18   max fan-out: 460   max spans: 4196   mean spans: 509
+depth:    9x0  9x1  13x2  14x3  12x4  5x5  8x6  3x7  9x8  2x9  1x10  3x11  2x12  1x13  2x14  1x15  1x16  3x18  2x19  
+max depth: 19   max fan-out: 478   max spans: 4946   mean spans: 493
 ```
 
-Where the DGG sample corpus tops out at depth 4 and 11 spans, this corpus reaches depth 18, fan-out of 460 (a hub calling a memcached instance hundreds of times), and traces of over 4000 spans — the scale the Du et al. paper reports for Alibaba production traces. Every topology still passes `motel check` and runs cleanly, which is the property the corpus exists to verify.
+Where the DGG sample corpus tops out at depth 4 and 11 spans, this corpus reaches depth 19, fan-out of 478 (a hub making 478 downstream calls, nearly 200 of them to memcached), and traces of over 4900 spans — the scale the Du et al. paper reports for Alibaba production traces. Every topology still passes `motel check` and runs cleanly, which is the property the corpus exists to verify.
 

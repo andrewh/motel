@@ -74,7 +74,7 @@ func ParseSpans(r io.Reader, format Format) ([]Span, error) {
 	case FormatMetaSummary:
 		return nil, fmt.Errorf("meta-summary input is summary data, not trace spans; use Import")
 	default:
-		return nil, fmt.Errorf("unknown format %q, valid formats: auto, stdouttrace, otlp, jaeger, meta-summary", format)
+		return nil, fmt.Errorf("%w %q, valid formats: auto, stdouttrace, otlp, jaeger, meta-summary", ErrUnknownFormat, format)
 	}
 }
 
@@ -109,7 +109,7 @@ func parseAutoSpans(r io.Reader, maxSize int) ([]Span, error) {
 	case FormatJaeger:
 		return parseJaeger(data)
 	default:
-		return nil, fmt.Errorf("unknown format %q, valid formats: auto, stdouttrace, otlp, jaeger, meta-summary", format)
+		return nil, fmt.Errorf("%w %q, valid formats: auto, stdouttrace, otlp, jaeger, meta-summary", ErrUnknownFormat, format)
 	}
 }
 
@@ -161,7 +161,7 @@ func readLimitedInput(r io.Reader, maxSize int) ([]byte, error) {
 	}
 	data = bytes.TrimSpace(data)
 	if len(data) == 0 {
-		return nil, fmt.Errorf("no spans found in input")
+		return nil, ErrNoSpans
 	}
 	return data, nil
 }
@@ -345,10 +345,17 @@ func parseStdouttraceReader(r io.Reader) ([]Span, error) {
 		return nil, fmt.Errorf("reading input: %w", err)
 	}
 	if len(spans) == 0 {
-		return nil, fmt.Errorf("no spans found in input")
+		return nil, ErrNoSpans
 	}
 	return spans, nil
 }
+
+// ErrNoSpans is returned when the input contains no spans.
+var ErrNoSpans = errors.New("no spans found in input")
+
+// ErrUnknownFormat is returned when an explicitly requested input format is
+// not recognised.
+var ErrUnknownFormat = errors.New("unknown format")
 
 func parseOTLP(data []byte) ([]Span, error) {
 	var req otlpTraces
@@ -412,7 +419,7 @@ func parseOTLP(data []byte) ([]Span, error) {
 	}
 
 	if len(spans) == 0 {
-		return nil, fmt.Errorf("no spans found in input")
+		return nil, ErrNoSpans
 	}
 	return spans, nil
 }
@@ -562,7 +569,7 @@ func parseJaeger(data []byte) ([]Span, error) {
 	}
 
 	if len(spans) == 0 {
-		return nil, fmt.Errorf("no spans found in input")
+		return nil, ErrNoSpans
 	}
 	return spans, nil
 }

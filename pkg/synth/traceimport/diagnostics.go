@@ -55,6 +55,8 @@ func hasMixedCallStyleEvidence(vote *CallStyleVote) bool {
 	return float64(minority)/float64(total) >= mixedCallStyleVoteRatio
 }
 
+// InferenceEvidence records the observations behind an operation's inferred
+// error count, downstream calls, and call style.
 type InferenceEvidence struct {
 	ErrorCount int                     `yaml:"error_count"`
 	Calls      map[string]CallEvidence `yaml:"calls"`
@@ -62,12 +64,17 @@ type InferenceEvidence struct {
 	Reasons    []string                `yaml:"reasons"`
 }
 
+// CallEvidence records how often a downstream call appeared: the number of
+// parent spans that made it and its total number of occurrences.
 type CallEvidence struct {
 	PresentCount    int      `yaml:"present_count"`
 	OccurrenceCount int      `yaml:"occurrence_count"`
 	Reasons         []string `yaml:"reasons"`
 }
 
+// CallStyleEvidence records the parallel and sequential votes cast for an
+// operation's calls, the style inferred from them, and the basis for that
+// choice.
 type CallStyleEvidence struct {
 	ParallelVotes   int      `yaml:"parallel_votes"`
 	SequentialVotes int      `yaml:"sequential_votes"`

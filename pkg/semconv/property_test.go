@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -127,7 +127,7 @@ func TestProperty_Registry_DomainsSorted(t *testing.T) {
 		reg := buildRegistry(groups)
 		domains := reg.Domains()
 
-		if !sort.StringsAreSorted(domains) {
+		if !slices.IsSorted(domains) {
 			t.Fatalf("Domains() not sorted: %v", domains)
 		}
 	})
