@@ -5,8 +5,10 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/andrewh/motel/pkg/synth"
@@ -62,7 +64,7 @@ func runPreview(cmd *cobra.Command, configPath string, duration time.Duration, o
 			return err
 		}
 	}
-	cfg, err := synth.LoadConfig(configPath)
+	cfg, err := synth.LoadConfigContext(cmd.Context(), configPath)
 	if err != nil {
 		return err
 	}
@@ -89,7 +91,9 @@ func runPreview(cmd *cobra.Command, configPath string, duration time.Duration, o
 	samples := sampleRates(traffic, scenarios, duration)
 	var capture *previewCapture
 	if format == "html" {
-		capture, err = capturePreview(topo, traffic, scenarios, runOpts)
+		ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
+		capture, err = capturePreview(ctx, topo, traffic, scenarios, runOpts)
+		stop()
 		if err != nil {
 			return err
 		}
