@@ -123,9 +123,8 @@ type Call struct {
 type DomainResolver func(domain string) map[string]AttributeGenerator
 
 // BuildTopology resolves a validated Config into a traversable Topology graph.
-// cfg must have passed ValidateConfig first. Duration strings in backpressure
-// and circuit breaker config are parsed without error checks here because
-// validation has already rejected malformed values.
+// cfg should have passed ValidateConfig first; BuildTopology still returns an
+// error for malformed backpressure and circuit breaker values.
 // An optional DomainResolver enables the domain field on operations.
 func BuildTopology(cfg *Config, resolvers ...DomainResolver) (*Topology, error) {
 	var resolve DomainResolver
@@ -229,10 +228,17 @@ func BuildTopology(cfg *Config, resolvers ...DomainResolver) (*Topology, error) 
 				op.Logs = resolved
 			}
 			if opCfg.Backpressure != nil {
-				lt, _ := time.ParseDuration(opCfg.Backpressure.LatencyThreshold)
+				lt, ltErr := time.ParseDuration(opCfg.Backpressure.LatencyThreshold)
+				if ltErr != nil {
+					return nil, fmt.Errorf("service %q operation %q: backpressure: invalid latency_threshold: %w", svcCfg.Name, opCfg.Name, ltErr)
+				}
 				var errAdd float64
 				if opCfg.Backpressure.ErrorRateAdd != "" {
-					errAdd, _ = parseErrorRate(opCfg.Backpressure.ErrorRateAdd)
+					var eaErr error
+					errAdd, eaErr = parseErrorRate(opCfg.Backpressure.ErrorRateAdd)
+					if eaErr != nil {
+						return nil, fmt.Errorf("service %q operation %q: backpressure: invalid error_rate_add: %w", svcCfg.Name, opCfg.Name, eaErr)
+					}
 				}
 				op.Backpressure = &ResolvedBackpressure{
 					LatencyThreshold:   lt,
@@ -241,8 +247,14 @@ func BuildTopology(cfg *Config, resolvers ...DomainResolver) (*Topology, error) 
 				}
 			}
 			if opCfg.CircuitBreaker != nil {
-				w, _ := time.ParseDuration(opCfg.CircuitBreaker.Window)
-				cd, _ := time.ParseDuration(opCfg.CircuitBreaker.Cooldown)
+				w, wErr := time.ParseDuration(opCfg.CircuitBreaker.Window)
+				if wErr != nil {
+					return nil, fmt.Errorf("service %q operation %q: circuit_breaker: invalid window: %w", svcCfg.Name, opCfg.Name, wErr)
+				}
+				cd, cdErr := time.ParseDuration(opCfg.CircuitBreaker.Cooldown)
+				if cdErr != nil {
+					return nil, fmt.Errorf("service %q operation %q: circuit_breaker: invalid cooldown: %w", svcCfg.Name, opCfg.Name, cdErr)
+				}
 				op.CircuitBreaker = &ResolvedCircuitBreaker{
 					FailureThreshold: opCfg.CircuitBreaker.FailureThreshold,
 					Window:           w,

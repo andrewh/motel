@@ -4,6 +4,7 @@
 package synth
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math/rand/v2"
@@ -506,9 +507,7 @@ func (e *Engine) walkTrace(ctx context.Context, op, parent *Operation, startTime
 
 	// Collect attributes for both the span and observers
 	spanAttrs := make([]attribute.KeyValue, 0, len(op.Service.Attributes)+len(opAttrs))
-	for k, v := range op.Service.Attributes {
-		spanAttrs = append(spanAttrs, attribute.String(k, v))
-	}
+	spanAttrs = appendSortedStringAttrs(spanAttrs, op.Service.Attributes)
 	for _, a := range opAttrs {
 		spanAttrs = append(spanAttrs, typedAttribute(a.Key, a.Gen.Generate(e.Rng)))
 	}
@@ -714,6 +713,20 @@ func (e *Engine) emitRejectionSpan(ctx context.Context, op, parent *Operation, s
 	}
 
 	return endTime, true
+}
+
+// appendSortedStringAttrs appends string attributes from m to dst in key
+// order, so emitted span attributes are ordered deterministically. Sorting
+// the appended segment in place avoids allocating a key slice per span.
+func appendSortedStringAttrs(dst []attribute.KeyValue, m map[string]string) []attribute.KeyValue {
+	start := len(dst)
+	for k, v := range m {
+		dst = append(dst, attribute.String(k, v))
+	}
+	slices.SortFunc(dst[start:], func(a, b attribute.KeyValue) int {
+		return cmp.Compare(a.Key, b.Key)
+	})
+	return dst
 }
 
 type activeCall struct {
