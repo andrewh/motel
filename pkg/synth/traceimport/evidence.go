@@ -123,9 +123,10 @@ func assessImport(collector *StatsCollector, trees []*TraceTree, cfg *synth.Conf
 		return nil, fmt.Errorf("building assessment topology: %w", err)
 	}
 	totals := modelObserver{}
+	tracers := synth.TracerProviderSource(noop.NewTracerProvider())
 	generatedSpans, generatedTraces, boundedTraces := 0, 0, 0
 	for i := 0; i < modelSamples && generatedSpans < modelSpanBudget; i++ {
-		stats, err := synth.GenerateTraces(context.Background(), topo, synth.TracerProviderSource(noop.NewTracerProvider()), synth.GenerateOptions{
+		stats, err := synth.GenerateTraces(context.Background(), topo, tracers, synth.GenerateOptions{
 			Traces: 1, Seed: assessmentSeed + uint64(i),
 			MaxSpansPerTrace: min(synth.DefaultMaxSpansPerTrace, modelSpanBudget-generatedSpans),
 			Observers:        []synth.SpanObserver{totals},
@@ -149,7 +150,7 @@ func assessImport(collector *StatsCollector, trees []*TraceTree, cfg *synth.Conf
 		for _, opName := range sortedStringKeys(svc.Ops) {
 			opStats := svc.Ops[opName]
 			op := topo.Services[svcName].Operations[opName]
-			rng := rand.New(rand.NewPCG(assessmentSeed, 0))
+			rng := rand.New(rand.NewPCG(assessmentSeed, 0)) //nolint:gosec // fixed seed keeps assessment reproducible
 			own := make([]float64, modelSamples)
 			for i := range own {
 				own[i] = float64(op.Duration.Sample(rng))

@@ -6,13 +6,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/andrewh/motel/pkg/semconv"
@@ -365,7 +369,7 @@ func TestSemconvFlag(t *testing.T) {
 		t.Parallel()
 		semconvDir := t.TempDir()
 		myappDir := filepath.Join(semconvDir, "myapp")
-		require.NoError(t, os.MkdirAll(myappDir, 0o755))
+		require.NoError(t, os.MkdirAll(myappDir, 0o750))
 		require.NoError(t, os.WriteFile(filepath.Join(myappDir, "registry.yaml"), []byte(`
 groups:
   - id: registry.myapp
@@ -404,7 +408,7 @@ traffic:
 		t.Parallel()
 		semconvDir := t.TempDir()
 		myappDir := filepath.Join(semconvDir, "myapp")
-		require.NoError(t, os.MkdirAll(myappDir, 0o755))
+		require.NoError(t, os.MkdirAll(myappDir, 0o750))
 		require.NoError(t, os.WriteFile(filepath.Join(myappDir, "registry.yaml"), []byte(`
 groups:
   - id: registry.myapp
@@ -492,7 +496,7 @@ func TestCheckEndpoint(t *testing.T) {
 
 	t.Run("reachable endpoint succeeds", func(t *testing.T) {
 		t.Parallel()
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		defer ln.Close() //nolint:errcheck // best-effort close in test
 
@@ -502,7 +506,7 @@ func TestCheckEndpoint(t *testing.T) {
 
 	t.Run("reachable URL endpoint succeeds", func(t *testing.T) {
 		t.Parallel()
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		defer ln.Close() //nolint:errcheck // best-effort close in test
 
@@ -650,7 +654,7 @@ func TestDoctorCommandRedactsHeaders(t *testing.T) {
 func TestDoctorCommandReportsCanaryExportFailure(t *testing.T) {
 	// A listener that accepts TCP connections but immediately closes them passes
 	// the TCP reachability check yet fails the OTLP canary export.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer ln.Close() //nolint:errcheck // best-effort close in test
 	go func() {
@@ -1144,32 +1148,19 @@ func TestImportCommand(t *testing.T) {
 }
 
 func TestRunStdoutImportRoundTrip(t *testing.T) {
-	// Not parallel: swaps os.Stdout, which the stdouttrace exporter writes to.
+	t.Parallel()
 	// Regression test for issue 146: the stdouttrace parser used the constant
 	// instrumentation scope name as the service name, collapsing every span
 	// into one service named after the Go module path.
 	topoPath := writeTestConfig(t, validConfig)
 
-	origStdout := os.Stdout
-	r, w, err := os.Pipe()
-	require.NoError(t, err)
-	os.Stdout = w
-
-	var traces bytes.Buffer
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _ = traces.ReadFrom(r)
-	}()
-
+	var traces, stats bytes.Buffer
 	runCmd := rootCmd()
+	runCmd.SetOut(&traces)
+	runCmd.SetErr(&stats)
 	runCmd.SetArgs([]string{"run", "--stdout", "--duration", "100ms", topoPath})
-	runErr := runCmd.Execute()
-
-	w.Close()
-	os.Stdout = origStdout
-	<-done
-	require.NoError(t, runErr)
+	require.NoError(t, runCmd.Execute())
+	assert.Contains(t, stats.String(), `"spans"`, "run statistics are written to the command's error writer")
 	require.NotEmpty(t, traces.Bytes(), "run --stdout produced no trace output")
 
 	dir := t.TempDir()
@@ -1220,7 +1211,7 @@ func TestShutdownAllBasic(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	shutdownAll(ctx, items, "test")
+	shutdownAll(ctx, items, "test", io.Discard)
 
 	for i, item := range items {
 		assert.True(t, item.called.Load(), "item %d was not shut down", i)
@@ -1230,32 +1221,35 @@ func TestShutdownAllBasic(t *testing.T) {
 func TestShutdownAllConcurrent(t *testing.T) {
 	t.Parallel()
 
-	const n = 10
-	items := make([]*mockShutdownable, n)
-	for i := range items {
-		items[i] = &mockShutdownable{
-			shutdownFunc: func(ctx context.Context) error {
-				time.Sleep(100 * time.Millisecond)
-				return nil
-			},
+	synctest.Test(t, func(t *testing.T) {
+		const n = 10
+		items := make([]*mockShutdownable, n)
+		for i := range items {
+			items[i] = &mockShutdownable{
+				shutdownFunc: func(ctx context.Context) error {
+					time.Sleep(100 * time.Millisecond)
+					return nil
+				},
+			}
 		}
-	}
 
-	start := time.Now()
-	shutdownAll(context.Background(), items, "test")
-	elapsed := time.Since(start)
+		start := time.Now()
+		shutdownAll(context.Background(), items, "test", io.Discard)
+		elapsed := time.Since(start)
 
-	// Sequential would take n*100ms = 1s. Concurrent should be ~100ms.
-	assert.Less(t, elapsed, 500*time.Millisecond,
-		"expected concurrent shutdown in ~100ms, got %v", elapsed)
+		// Sequential would take n*100ms = 1s; concurrent takes exactly 100ms of
+		// virtual time.
+		assert.Equal(t, 100*time.Millisecond, elapsed, "expected concurrent shutdown")
 
-	for i, item := range items {
-		assert.True(t, item.called.Load(), "item %d was not shut down", i)
-	}
+		for i, item := range items {
+			assert.True(t, item.called.Load(), "item %d was not shut down", i)
+		}
+	})
 }
 
 func TestShutdownAllErrorDoesNotBlock(t *testing.T) {
-	// Not parallel: swaps os.Stderr which is a global.
+	t.Parallel()
+
 	items := []*mockShutdownable{
 		{},
 		{shutdownFunc: func(ctx context.Context) error {
@@ -1264,17 +1258,8 @@ func TestShutdownAllErrorDoesNotBlock(t *testing.T) {
 		{},
 	}
 
-	origStderr := os.Stderr
-	r, w, err := os.Pipe()
-	require.NoError(t, err)
-	os.Stderr = w
-
-	shutdownAll(context.Background(), items, "test widget")
-
-	w.Close()
-	os.Stderr = origStderr
 	var buf bytes.Buffer
-	_, _ = buf.ReadFrom(r)
+	shutdownAll(context.Background(), items, "test widget", &buf)
 
 	for i, item := range items {
 		assert.True(t, item.called.Load(), "item %d was not shut down", i)
@@ -1284,42 +1269,33 @@ func TestShutdownAllErrorDoesNotBlock(t *testing.T) {
 }
 
 func TestShutdownAllRespectsContext(t *testing.T) {
-	// Not parallel: swaps os.Stderr which is a global.
+	t.Parallel()
 
-	items := []*mockShutdownable{
-		{},
-		{shutdownFunc: func(ctx context.Context) error {
-			<-ctx.Done()
-			return ctx.Err()
-		}},
-		{},
-	}
+	synctest.Test(t, func(t *testing.T) {
+		items := []*mockShutdownable{
+			{},
+			{shutdownFunc: func(ctx context.Context) error {
+				<-ctx.Done()
+				return ctx.Err()
+			}},
+			{},
+		}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
 
-	// Capture stderr to suppress expected error log.
-	origStderr := os.Stderr
-	r, w, err := os.Pipe()
-	require.NoError(t, err)
-	os.Stderr = w
+		var buf bytes.Buffer
+		start := time.Now()
+		shutdownAll(ctx, items, "test", &buf)
+		elapsed := time.Since(start)
 
-	start := time.Now()
-	shutdownAll(ctx, items, "test")
-	elapsed := time.Since(start)
+		assert.Equal(t, 200*time.Millisecond, elapsed, "expected shutdownAll to return at the context deadline")
 
-	w.Close()
-	os.Stderr = origStderr
-	var buf bytes.Buffer
-	_, _ = buf.ReadFrom(r)
-
-	assert.Less(t, elapsed, time.Second,
-		"expected shutdownAll to return after context deadline, got %v", elapsed)
-
-	for i, item := range items {
-		assert.True(t, item.called.Load(), "item %d was not shut down", i)
-	}
-	assert.Contains(t, buf.String(), "context deadline exceeded")
+		for i, item := range items {
+			assert.True(t, item.called.Load(), "item %d was not shut down", i)
+		}
+		assert.Contains(t, buf.String(), "context deadline exceeded")
+	})
 }
 
 func TestRunCommandTimeOffset(t *testing.T) {
@@ -1504,40 +1480,42 @@ func TestShutdownAllEmpty(t *testing.T) {
 	t.Parallel()
 
 	// Should not panic or hang.
-	shutdownAll(context.Background(), []*mockShutdownable{}, "test")
+	shutdownAll(context.Background(), []*mockShutdownable{}, "test", io.Discard)
 }
 
 func TestMetricShutdownExporterOrder(t *testing.T) {
 	t.Parallel()
 
-	var exporterShutdownAt atomic.Int64
-	exporter := &mockShutdownable{
-		shutdownFunc: func(ctx context.Context) error {
-			exporterShutdownAt.Store(time.Now().UnixNano())
-			return nil
-		},
-	}
-
-	providers := make([]*mockShutdownable, 5)
-	for i := range providers {
-		providers[i] = &mockShutdownable{
+	synctest.Test(t, func(t *testing.T) {
+		var exporterShutdownAt atomic.Int64
+		exporter := &mockShutdownable{
 			shutdownFunc: func(ctx context.Context) error {
-				time.Sleep(50 * time.Millisecond)
+				exporterShutdownAt.Store(time.Now().UnixNano())
 				return nil
 			},
 		}
-	}
 
-	// Replicate the metrics shutdown pattern: drain providers, then shut down exporter.
-	ctx := context.Background()
-	shutdownAll(ctx, providers, "meter provider")
-	_ = exporter.Shutdown(ctx)
+		providers := make([]*mockShutdownable, 5)
+		for i := range providers {
+			providers[i] = &mockShutdownable{
+				shutdownFunc: func(ctx context.Context) error {
+					time.Sleep(50 * time.Millisecond)
+					return nil
+				},
+			}
+		}
 
-	exporterTime := exporterShutdownAt.Load()
-	for i, p := range providers {
-		assert.Less(t, p.shutdownAt.Load(), exporterTime,
-			"provider %d shut down after exporter", i)
-	}
+		// Replicate the metrics shutdown pattern: drain providers, then shut down exporter.
+		ctx := context.Background()
+		shutdownAll(ctx, providers, "meter provider", io.Discard)
+		_ = exporter.Shutdown(ctx)
+
+		exporterTime := exporterShutdownAt.Load()
+		for i, p := range providers {
+			assert.Less(t, p.shutdownAt.Load(), exporterTime,
+				"provider %d shut down after exporter", i)
+		}
+	})
 }
 
 func TestValidateCommandSemconvMetricWarnings(t *testing.T) {
@@ -1793,11 +1771,29 @@ func TestImportReport(t *testing.T) {
 	require.NoError(t, root.Execute())
 	require.Contains(t, diagnostics.String(), "insufficient evidence")
 	require.NotContains(t, out.String(), "# Trace import report")
-	data, err := os.ReadFile(report)
+	data, err := os.ReadFile(report) //nolint:gosec // test reads a report it wrote to a temporary directory
 	require.NoError(t, err)
 	require.Contains(t, string(data), "# Trace import report")
 	require.Contains(t, string(data), "insufficient_evidence")
 	cfg, err := synth.ParseConfig(out.Bytes())
 	require.NoError(t, err)
 	require.NotNil(t, cfg.Import)
+}
+
+func TestPprofMux(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(newPprofMux())
+	t.Cleanup(srv.Close)
+	for _, path := range []string{"/debug/pprof/", "/debug/pprof/heap", "/debug/pprof/goroutine?debug=1", "/debug/pprof/cmdline"} {
+		resp, err := http.Get(srv.URL + path) //nolint:noctx // test request to a local server
+		require.NoError(t, err, path)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode, path)
+	}
+
+	resp, err := http.Get(srv.URL + "/") //nolint:noctx // test request to a local server
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode, "only profiling endpoints are served")
 }

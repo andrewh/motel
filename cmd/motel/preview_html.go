@@ -88,8 +88,8 @@ func renderPreviewHTML(w io.Writer, title string, cfg *synth.Config, topo *synth
 	report := previewReport{
 		Title:      title,
 		Duration:   samples[len(samples)-1].Elapsed.String(),
-		TrafficSVG: template.HTML(chart.String()),
-		MapSVG:     template.HTML(mapSVG),
+		TrafficSVG: template.HTML(chart.String()), //nolint:gosec // generated SVG; topology text is escaped with xmlEscape
+		MapSVG:     template.HTML(mapSVG),         //nolint:gosec // generated SVG; topology text is escaped with xmlEscape
 	}
 	if capture != nil {
 		var err error
@@ -386,8 +386,8 @@ func renderServiceMap(topo *synth.Topology, scenarios []synth.Scenario) string {
 			className += " added"
 		}
 		b.WriteString(`<path class="` + className + `" d="`)
-		switch {
-		case edge.Source == edge.Target:
+		switch edge.Source {
+		case edge.Target:
 			fmt.Fprintf(&b, "M %d %d C %d %d, %d %d, %d %d", from.x+nodeWidth/2-15, from.y-nodeHeight/2, from.x+nodeWidth/2+45, from.y-64, from.x-nodeWidth/2-45, from.y-64, from.x-nodeWidth/2+15, from.y-nodeHeight/2)
 		default:
 			startX, endX := from.x+nodeWidth/2, to.x-nodeWidth/2

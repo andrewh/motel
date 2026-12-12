@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildTime=$(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 
-.PHONY: build test lint site clean
+.PHONY: build test lint golangci vulncheck wasm site clean
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o build/motel ./cmd/motel
@@ -13,6 +13,15 @@ test:
 lint:
 	@test -z "$$(gofmt -s -l .)" || (gofmt -s -l . && exit 1)
 	go vet ./...
+
+golangci:
+	golangci-lint run ./...
+
+vulncheck:
+	govulncheck ./...
+
+wasm:
+	CGO_ENABLED=0 GOOS=js GOARCH=wasm go build ./pkg/synth/... ./pkg/semconv/...
 
 site:
 	rm -rf .site site

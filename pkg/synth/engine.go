@@ -131,6 +131,10 @@ func (e *Engine) Run(ctx context.Context) (*Stats, error) {
 	deadline := startTime.Add(e.Duration)
 	var lastActive []Scenario
 
+	intervalTimer := time.NewTimer(0)
+	defer intervalTimer.Stop()
+	<-intervalTimer.C
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -207,11 +211,12 @@ func (e *Engine) Run(ctx context.Context) (*Stats, error) {
 
 		// Sleep for the inter-arrival interval
 		interval := time.Duration(float64(time.Second) / rate)
+		intervalTimer.Reset(interval)
 		select {
 		case <-ctx.Done():
 			e.finaliseStats(&stats, startTime)
 			return &stats, nil
-		case <-time.After(interval):
+		case <-intervalTimer.C:
 		}
 	}
 }

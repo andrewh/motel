@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -77,8 +78,22 @@ func ParseSpans(r io.Reader, format Format) ([]Span, error) {
 	}
 }
 
+// parseAutoSpans detects the input format and parses it. Line-delimited
+// stdouttrace is recognised from its first non-blank line and streamed, so it
+// is not subject to maxSize. Other inputs are read whole, up to maxSize, and
+// detected from the complete document.
 func parseAutoSpans(r io.Reader, maxSize int) ([]Span, error) {
-	data, err := readLimitedInput(r, maxSize)
+	br := bufio.NewReader(r)
+	consumed, firstLine, err := readFirstLine(br, maxStdouttraceLineSize)
+	if err != nil {
+		return nil, fmt.Errorf("reading input: %w", err)
+	}
+	rest := io.MultiReader(bytes.NewReader(consumed), br)
+	if firstLine != nil && isStdouttraceLine(firstLine) {
+		return parseStdouttraceReader(rest)
+	}
+
+	data, err := readLimitedInput(rest, maxSize)
 	if err != nil {
 		return nil, err
 	}
@@ -96,6 +111,44 @@ func parseAutoSpans(r io.Reader, maxSize int) ([]Span, error) {
 	default:
 		return nil, fmt.Errorf("unknown format %q, valid formats: auto, stdouttrace, otlp, jaeger, meta-summary", format)
 	}
+}
+
+// readFirstLine reads from br through the end of the first non-blank line,
+// reading at most limit+1 bytes. It returns every byte consumed and the
+// trimmed first line, or a nil line when the limit was exceeded or the input
+// is blank.
+func readFirstLine(br *bufio.Reader, limit int) (consumed, line []byte, err error) {
+	for {
+		chunk, readErr := br.ReadSlice('\n')
+		atEOF := errors.Is(readErr, io.EOF)
+		if readErr != nil && !atEOF && !errors.Is(readErr, bufio.ErrBufferFull) {
+			return nil, nil, readErr
+		}
+		consumed = append(consumed, chunk...)
+		if len(consumed) > limit {
+			return consumed, nil, nil
+		}
+		if readErr != nil && !atEOF {
+			continue
+		}
+		current := bytes.TrimSuffix(consumed, []byte{'\n'})
+		if trimmed := bytes.TrimSpace(current[bytes.LastIndexByte(current, '\n')+1:]); len(trimmed) > 0 {
+			return consumed, trimmed, nil
+		}
+		if atEOF {
+			return consumed, nil, nil
+		}
+	}
+}
+
+// isStdouttraceLine reports whether line is a single stdouttrace span object.
+func isStdouttraceLine(line []byte) bool {
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(line, &probe); err != nil {
+		return false
+	}
+	_, ok := probe["SpanContext"]
+	return ok
 }
 
 func readLimitedInput(r io.Reader, maxSize int) ([]byte, error) {
@@ -604,11 +657,12 @@ func (ss *otlpScopeSpans) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
-	if wire.Scope != nil {
+	switch {
+	case wire.Scope != nil:
 		ss.Scope = *wire.Scope
-	} else if wire.InstrumentationLibrary != nil {
+	case wire.InstrumentationLibrary != nil:
 		ss.Scope = *wire.InstrumentationLibrary
-	} else {
+	default:
 		ss.Scope = otlpScope{}
 	}
 	ss.Spans = wire.Spans

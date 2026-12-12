@@ -24,6 +24,7 @@ import (
 // Each test skips when no collector binary is available (set MOTEL_COLLECTOR_BIN
 // or put otelcol on PATH), so the suite stays green without one.
 
+//nolint:gosec // topology fixture, not a credential
 const passthroughTopology = `version: 1
 services:
   gateway:

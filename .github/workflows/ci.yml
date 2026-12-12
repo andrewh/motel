@@ -6,8 +6,11 @@ on:
     paths:
       - 'cmd/**'
       - 'pkg/**'
+      - 'docs/examples/**'
       - 'go.mod'
       - 'go.sum'
+      - 'Makefile'
+      - '.golangci.yml'
       - '.github/workflows/ci.yml'
   pull_request:
     branches: [main]
@@ -15,6 +18,12 @@ on:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  # Keep in step with the collector image in docs/examples/compose/docker-compose.yaml.
+  OTELCOL_CONTRIB_VERSION: '0.156.0'
+  GOLANGCI_LINT_VERSION: 'v2.15.0'
+  GOVULNCHECK_VERSION: 'v1.10.0'
 
 jobs:
   test:
@@ -25,8 +34,69 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27'
-      - run: go vet ./...
-      - run: go test ./...
+          check-latest: true
+      - run: make lint
+      - run: make test
+
+  static-analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27'
+          check-latest: true
+      - name: Install golangci-lint and govulncheck
+        run: |
+          go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"
+          go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+      - run: make golangci
+      - run: make vulncheck
+      - run: make wasm
+
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27'
+          check-latest: true
+      - run: go test -race $(go list ./... | grep -v /third_party/)
+
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27'
+          check-latest: true
+      - name: Install otelcol-contrib
+        run: |
+          base="https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${OTELCOL_CONTRIB_VERSION}"
+          tarball="otelcol-contrib_${OTELCOL_CONTRIB_VERSION}_linux_amd64.tar.gz"
+          checksums="opentelemetry-collector-releases_otelcol-contrib_checksums.txt"
+          dir="${RUNNER_TEMP}/otelcol-contrib"
+          mkdir -p "$dir"
+          cd "$dir"
+          curl -sSfLO "${base}/${tarball}"
+          curl -sSfLO "${base}/${checksums}"
+          grep " ${tarball}\$" "$checksums" | sha256sum -c -
+          tar -xzf "$tarball" otelcol-contrib
+          ./otelcol-contrib --version
+          echo "MOTEL_COLLECTOR_BIN=${dir}/otelcol-contrib" >> "$GITHUB_ENV"
+      - name: Run collector pipeline tests
+        run: |
+          log="${RUNNER_TEMP}/pipeline-test.log"
+          go test -v -count=1 -timeout 5m ./pkg/synth/ -run 'TestPipeline_|TestSampling_|TestFilter_|TestRouting_' | tee "$log"
+          if grep -- '--- SKIP' "$log"; then
+            echo "pipeline tests skipped; the collector binary is missing a required component" >&2
+            exit 1
+          fi
 
   build:
     runs-on: ubuntu-latest
@@ -37,6 +107,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27'
+          check-latest: true
       - run: make build
       - uses: actions/upload-artifact@v7
         with:
